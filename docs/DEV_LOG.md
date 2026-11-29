@@ -4,6 +4,59 @@
 
 ---
 
+## 2026-11-29 - v1.2.1（versionCode 13）
+
+### 目標
+移除小工具控制列的「重新整理／更新」按鈕，並修正選照片頁選好照片後沒有自動關閉的問題。
+
+### 變更
+- `photo_widget.xml`：移除 `widget_refresh` 按鈕，控制列剩上一張、下一張、選擇相片。
+- `strings.xml`：移除 `widget_refresh`，並更新小工具描述。
+- 刪除不再使用的 `drawable/ic_widget_refresh.xml`。
+- `PhotoWidgetProvider.kt`：移除 `ACTION_REFRESH`，以及只為重新整理而存在的 `resetIndex` 參數與分支。
+- `AndroidManifest.xml`：`WidgetPhotoPickerActivity` 改為獨立任務（`taskAffinity`）、`singleTop`，並排除於最近使用清單。
+- `PhotoWidgetProvider.kt`：啟動選照片頁的 Intent 加上 `FLAG_ACTIVITY_NEW_TASK`。
+- `WidgetPhotoPickerActivity.kt`：新增 `onNewIntent`，重用實例時更新對應小工具並重建畫面。
+- 版本更新為 `versionCode 13`、`versionName 1.2.1`。
+
+### 問題與解法
+- 選照片頁原本與主 App 同任務且使用預設啟動模式；若先前按 Home 離開，舊選照片頁會留在背景，下次開啟時再疊一層。選完只結束最上層，底下的舊實例又露出來，看起來就像沒有關閉。
+- 改為獨立任務加上 `singleTop` 與 `onNewIntent`，選完 `finish()` 後整個任務移除，回到桌面。
+
+### 待辦／已知限制
+- 若裝置上仍留有修正前版本造成的多層選照片頁，更新後需先按一次返回清掉舊實例。
+- 選照片頁仍以最近 500 張為範圍。
+
+## 2026-11-29 - v1.2.0（versionCode 12）
+
+### 目標
+修正拍攝新照片後，小工具已選好的照片會跳到最新一張的問題（改以照片 ID 記錄選擇），並新增可一次瀏覽多張照片的選照片頁面。
+
+### 變更
+- `widget/PhotoWidgetStateStore.kt`：新增 `photo_id_*` 狀態，以照片 ID 記錄選擇（`-1` 代表跟隨最新）。
+- `widget/PhotoWidgetLogic.kt`：新增 `resolveSelectedPhotoIndex`，依照片 ID 解析索引；照片已刪除時回到最新一張。
+- `widget/PhotoWidgetProvider.kt`：
+  - 繪製時改用照片 ID 解析，不再只依位置索引。
+  - 前後切換改用實際照片清單，移除固定 501 張的假設。
+  - 權限不足／讀取失敗／空清單時不再清除已儲存的選擇。
+  - 新增「選擇相片」按鈕與啟動選照片頁的 PendingIntent。
+- `photo_widget.xml`、`ic_widget_picker.xml`、`strings.xml`：新增選照片按鈕、圖示與文案。
+- 新增 `widget/WidgetPhotoPickerActivity.kt`、`WidgetPhotoPickerViewModel.kt`、`WidgetPhotoPickerScreen.kt`：全螢幕選照片頁，瀏覽最近 500 張並點選即套用。
+- `util/MediaPermissions.kt`：抽出 `imageReadPermissions()` 供首頁與選照片頁共用。
+- `AndroidManifest.xml`：註冊選照片 Activity。
+- 版本更新為 `versionCode 12`、`versionName 1.2.0`。
+
+### 問題與解法
+- 舊版只儲存位置索引，新照片插入最前面後，同一個索引就對應到別張（更新的）照片，看起來像自己跳到第一張。
+- 改為儲存照片 ID，並在每次繪製時重新解析索引，拍新照片不再影響已選照片。
+- 舊資料遷移：沒有 ID 時沿用舊索引，索引 0 視為跟隨最新，大於 0 則釘選該張。
+- 依需求，已釘選照片被刪除時回到最新一張。
+
+### 待辦／已知限制
+- 選照片頁仍以最近 500 張為範圍，超出範圍的舊照片暫不列入。
+- 2x2 小工具底部控制列改為 4 個圖示，需在不同 Launcher 實機確認點擊範圍。
+- 控制圖示自動隱藏仍依賴 App 程序存活。
+
 ## 2026-11-08 - v1.1.7（versionCode 11）
 
 ### 目標

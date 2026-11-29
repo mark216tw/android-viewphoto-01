@@ -18,6 +18,7 @@ import android.widget.RemoteViews
 import androidx.exifinterface.media.ExifInterface
 import com.miniphoto.viewer.MainActivity
 import com.miniphoto.viewer.R
+import com.miniphoto.viewer.data.Photo
 import com.miniphoto.viewer.data.PhotoRepository
 import com.miniphoto.viewer.util.hasImageReadPermission
 import kotlinx.coroutines.CancellationException
@@ -62,7 +63,7 @@ private object WidgetControlsAutoHide {
 class PhotoWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_NEXT, ACTION_PREVIOUS, ACTION_REFRESH -> {
+            ACTION_NEXT, ACTION_PREVIOUS -> {
                 updateAsync(context) { handleAction(context, intent) }
             }
 
@@ -82,7 +83,7 @@ class PhotoWidgetProvider : AppWidgetProvider() {
                     appWidgetIds.forEach { appWidgetId ->
                         PhotoWidgetStateStore(context).setControlsVisible(appWidgetId, false)
                         WidgetControlsAutoHide.cancel(appWidgetId)
-                        renderWidget(context, appWidgetId, resetIndex = false)
+                        renderWidget(context, appWidgetId)
                     }
                 }
             }
@@ -98,7 +99,7 @@ class PhotoWidgetProvider : AppWidgetProvider() {
                     updateAsync(context) {
                         PhotoWidgetStateStore(context).setControlsVisible(appWidgetId, false)
                         WidgetControlsAutoHide.cancel(appWidgetId)
-                        renderWidget(context, appWidgetId, resetIndex = false)
+                        renderWidget(context, appWidgetId)
                     }
                 }
             }
@@ -139,16 +140,8 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         PhotoWidgetStateStore(context).setControlsVisible(appWidgetId, true)
         when (intent.action) {
-            ACTION_REFRESH -> renderWidget(context, appWidgetId, resetIndex = true)
-            ACTION_NEXT -> {
-                stepStoredIndex(context, appWidgetId, 1)
-                renderWidget(context, appWidgetId, resetIndex = false)
-            }
-
-            ACTION_PREVIOUS -> {
-                stepStoredIndex(context, appWidgetId, -1)
-                renderWidget(context, appWidgetId, resetIndex = false)
-            }
+            ACTION_NEXT -> stepAndRender(context, appWidgetId, 1)
+            ACTION_PREVIOUS -> stepAndRender(context, appWidgetId, -1)
         }
         WidgetControlsAutoHide.schedule(context, appWidgetId)
     }
@@ -160,7 +153,7 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         )
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         PhotoWidgetStateStore(context).setControlsVisible(appWidgetId, true)
-        renderWidget(context, appWidgetId, resetIndex = false)
+        renderWidget(context, appWidgetId)
         WidgetControlsAutoHide.schedule(context, appWidgetId)
     }
 
@@ -172,25 +165,71 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         PhotoWidgetStateStore(context).setControlsVisible(appWidgetId, false)
         WidgetControlsAutoHide.cancel(appWidgetId)
-        renderWidget(context, appWidgetId, resetIndex = false)
+        renderWidget(context, appWidgetId)
     }
 
-    private fun stepStoredIndex(context: Context, appWidgetId: Int, step: Int) {
+    private suspend fun stepAndRender(context: Context, appWidgetId: Int, step: Int) {
+        val photos = loadWidgetPhotos(context)
+        if (photos == null) {
+            renderWidget(context, appWidgetId)
+            return
+        }
+        if (photos.isEmpty()) {
+            renderWidget(context, appWidgetId, photosOverride = photos)
+            return
+        }
         val store = PhotoWidgetStateStore(context)
-        store.setPhotoIndex(
-            appWidgetId,
-            stepPhotoIndex(
-                index = store.photoIndex(appWidgetId),
-                photoCount = WIDGET_PHOTO_LIMIT + 1,
-                step = step,
-            ),
+        val currentIndex = resolveWidgetIndex(
+            store = store,
+            appWidgetId = appWidgetId,
+            photos = photos,
         )
+        val nextIndex = stepPhotoIndex(currentIndex, photos.size, step)
+        store.setPhotoId(appWidgetId, photos[nextIndex].id)
+        store.setPhotoIndex(appWidgetId, nextIndex)
+        renderWidget(context, appWidgetId, photosOverride = photos)
     }
+
+    private fun resolveWidgetIndex(
+        store: PhotoWidgetStateStore,
+        appWidgetId: Int,
+        photos: List<Photo>,
+    ): Int {
+        val hasStoredId = store.hasPhotoId(appWidgetId)
+        val selectedId = store.photoId(appWidgetId)
+        val index = resolveSelectedPhotoIndex(
+            photoIds = photos.map { it.id },
+            selectedId = selectedId,
+            legacyIndex = store.photoIndex(appWidgetId),
+            hasStoredId = hasStoredId,
+        )
+        when {
+            !hasStoredId -> {
+                val migratedId = if (index > 0) photos[index].id else PhotoWidgetStateStore.NO_PHOTO_ID
+                store.setPhotoId(appWidgetId, migratedId)
+            }
+
+            selectedId >= 0L && photos.first().id != selectedId && index == 0 -> {
+                store.setPhotoId(appWidgetId, PhotoWidgetStateStore.NO_PHOTO_ID)
+            }
+        }
+        store.setPhotoIndex(appWidgetId, index)
+        return index
+    }
+
+    private suspend fun loadWidgetPhotos(context: Context): List<Photo>? =
+        try {
+            PhotoRepository(context).loadPhotos(offset = 0, limit = WIDGET_PHOTO_LIMIT).photos
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
 
     private suspend fun renderWidget(
         context: Context,
         appWidgetId: Int,
-        resetIndex: Boolean,
+        photosOverride: List<Photo>? = null,
     ) {
         val manager = AppWidgetManager.getInstance(context)
         if (appWidgetId !in manager.getAppWidgetIds(widgetComponent(context))) return
@@ -211,18 +250,15 @@ class PhotoWidgetProvider : AppWidgetProvider() {
             actionPendingIntent(context, appWidgetId, ACTION_PREVIOUS),
         )
         views.setOnClickPendingIntent(
-            R.id.widget_refresh,
-            actionPendingIntent(context, appWidgetId, ACTION_REFRESH),
-        )
-        views.setOnClickPendingIntent(
             R.id.widget_next,
             actionPendingIntent(context, appWidgetId, ACTION_NEXT),
         )
-
-        if (resetIndex) store.setPhotoIndex(appWidgetId, 0)
+        views.setOnClickPendingIntent(
+            R.id.widget_picker,
+            openPickerPendingIntent(context, appWidgetId),
+        )
 
         if (!context.hasImageReadPermission()) {
-            store.setPhotoIndex(appWidgetId, 0)
             showMessage(
                 views = views,
                 message = context.getString(R.string.widget_permission_required),
@@ -233,13 +269,7 @@ class PhotoWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        val photos = try {
-            PhotoRepository(context).loadPhotos(offset = 0, limit = WIDGET_PHOTO_LIMIT).photos
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            null
-        }
+        val photos = photosOverride ?: loadWidgetPhotos(context)
 
         if (photos == null) {
             showMessage(
@@ -253,6 +283,7 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         }
 
         if (photos.isEmpty()) {
+            store.setPhotoId(appWidgetId, PhotoWidgetStateStore.NO_PHOTO_ID)
             store.setPhotoIndex(appWidgetId, 0)
             showMessage(
                 views = views,
@@ -264,11 +295,11 @@ class PhotoWidgetProvider : AppWidgetProvider() {
             return
         }
 
-        val index = clampPhotoIndex(
-            index = if (resetIndex) 0 else store.photoIndex(appWidgetId),
-            photoCount = photos.size,
+        val index = resolveWidgetIndex(
+            store = store,
+            appWidgetId = appWidgetId,
+            photos = photos,
         )
-        store.setPhotoIndex(appWidgetId, index)
         val photo = photos[index]
         val bitmap = loadWidgetBitmap(
             context = context,
@@ -320,8 +351,8 @@ class PhotoWidgetProvider : AppWidgetProvider() {
     private fun applyControlsVisibility(views: RemoteViews, visible: Boolean) {
         val visibility = if (visible) View.VISIBLE else View.INVISIBLE
         views.setViewVisibility(R.id.widget_previous, visibility)
-        views.setViewVisibility(R.id.widget_refresh, visibility)
         views.setViewVisibility(R.id.widget_next, visibility)
+        views.setViewVisibility(R.id.widget_picker, visibility)
     }
 
     private fun widgetTargetEdgePx(
@@ -432,7 +463,6 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         }
         val actionCode = when (action) {
             ACTION_PREVIOUS -> 1
-            ACTION_REFRESH -> 2
             ACTION_NEXT -> 3
             ACTION_SHOW_CONTROLS -> 4
             else -> 5
@@ -440,6 +470,19 @@ class PhotoWidgetProvider : AppWidgetProvider() {
         return PendingIntent.getBroadcast(
             context,
             appWidgetId * REQUEST_CODE_STRIDE + actionCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun openPickerPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
+        val intent = Intent(context, WidgetPhotoPickerActivity::class.java).apply {
+            putExtra(EXTRA_APP_WIDGET_ID, appWidgetId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            context,
+            appWidgetId * REQUEST_CODE_STRIDE + PICKER_CODE,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -465,16 +508,16 @@ class PhotoWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_NEXT = "com.miniphoto.viewer.widget.action.NEXT"
         const val ACTION_PREVIOUS = "com.miniphoto.viewer.widget.action.PREVIOUS"
-        const val ACTION_REFRESH = "com.miniphoto.viewer.widget.action.REFRESH"
         const val ACTION_SHOW_CONTROLS = "com.miniphoto.viewer.widget.action.SHOW_CONTROLS"
         const val ACTION_HIDE_CONTROLS = "com.miniphoto.viewer.widget.action.HIDE_CONTROLS"
         const val EXTRA_APP_WIDGET_ID = "com.miniphoto.viewer.widget.extra.APP_WIDGET_ID"
 
-        private const val WIDGET_PHOTO_LIMIT = 500
+        const val WIDGET_PHOTO_LIMIT = 500
         private const val MAX_BITMAP_EDGE_PX = 512
         private const val MIN_BITMAP_EDGE_PX = 128
         private const val DEFAULT_WIDGET_DP = 110
         private const val REQUEST_CODE_STRIDE = 10
         private const val OPEN_APP_CODE = 6
+        private const val PICKER_CODE = 7
     }
 }

@@ -12,6 +12,14 @@ internal class PhotoWidgetStateStore(context: Context) {
         preferences.edit().putInt(indexKey(appWidgetId), index).apply()
     }
 
+    fun hasPhotoId(appWidgetId: Int): Boolean = preferences.contains(photoIdKey(appWidgetId))
+
+    fun photoId(appWidgetId: Int): Long = preferences.getLong(photoIdKey(appWidgetId), NO_PHOTO_ID)
+
+    fun setPhotoId(appWidgetId: Int, photoId: Long) {
+        preferences.edit().putLong(photoIdKey(appWidgetId), photoId).apply()
+    }
+
     fun controlsVisible(appWidgetId: Int): Boolean =
         preferences.getBoolean(controlsVisibleKey(appWidgetId), false)
 
@@ -22,15 +30,20 @@ internal class PhotoWidgetStateStore(context: Context) {
     fun remove(appWidgetId: Int) {
         preferences.edit()
             .remove(indexKey(appWidgetId))
+            .remove(photoIdKey(appWidgetId))
             .remove(controlsVisibleKey(appWidgetId))
             .apply()
     }
 
     private fun indexKey(appWidgetId: Int): String = "photo_index_$appWidgetId"
 
+    private fun photoIdKey(appWidgetId: Int): String = "photo_id_$appWidgetId"
+
     private fun controlsVisibleKey(appWidgetId: Int): String = "controls_visible_$appWidgetId"
 
-    private companion object {
-        const val PREFERENCES_NAME = "photo_widget_state"
+    companion object {
+        const val NO_PHOTO_ID = -1L
+
+        private const val PREFERENCES_NAME = "photo_widget_state"
     }
 }

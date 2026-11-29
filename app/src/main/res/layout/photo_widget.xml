@@ -58,20 +58,6 @@
                 android:tint="@color/widget_control_tint" />
 
             <ImageButton
-                android:id="@+id/widget_refresh"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_weight="1"
-                android:background="@android:color/transparent"
-                android:contentDescription="@string/widget_refresh"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="6dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_widget_refresh"
-                android:tint="@color/widget_control_tint" />
-
-            <ImageButton
                 android:id="@+id/widget_next"
                 android:layout_width="0dp"
                 android:layout_height="36dp"
@@ -83,6 +69,20 @@
                 android:padding="6dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_widget_next"
+                android:tint="@color/widget_control_tint" />
+
+            <ImageButton
+                android:id="@+id/widget_picker"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/widget_picker"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="6dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_widget_picker"
                 android:tint="@color/widget_control_tint" />
         </LinearLayout>
     </LinearLayout>

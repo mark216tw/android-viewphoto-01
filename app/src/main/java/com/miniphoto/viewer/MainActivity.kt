@@ -35,6 +35,7 @@ import androidx.lifecycle.lifecycleScope
 import com.miniphoto.viewer.ui.GalleryApp
 import com.miniphoto.viewer.ui.theme.MiniPhotoTheme
 import com.miniphoto.viewer.util.hasImageReadPermission
+import com.miniphoto.viewer.util.imageReadPermissions
 import com.miniphoto.viewer.widget.PhotoWidgetUpdater
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -119,7 +120,7 @@ class MainActivity : ComponentActivity() {
                 GalleryApp(
                     state = state,
                     hasPermission = permissionGranted,
-                    requestPermission = { permissionLauncher.launch(requiredPermissions()) },
+                    requestPermission = { permissionLauncher.launch(imageReadPermissions()) },
                     refresh = viewModel::refresh,
                     loadMore = viewModel::loadMore,
                     share = { sharePhoto(it) },
@@ -192,16 +193,6 @@ class MainActivity : ComponentActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         })
         finish()
-    }
-
-    private fun requiredPermissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-        )
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-        Build.VERSION.SDK_INT <= Build.VERSION_CODES.P -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
     private fun hasImagePermission(): Boolean = hasImageReadPermission()

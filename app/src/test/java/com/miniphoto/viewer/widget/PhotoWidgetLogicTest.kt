@@ -40,6 +40,47 @@ class PhotoWidgetLogicTest {
     }
 
     @Test
+    fun `pinned photo keeps its index when a newer photo is inserted`() {
+        val ids = listOf(99L, 7L, 5L, 3L)
+        assertEquals(2, resolveSelectedPhotoIndex(ids, selectedId = 5L, legacyIndex = 1, hasStoredId = true))
+    }
+
+    @Test
+    fun `follow newest resolves to the first photo`() {
+        val ids = listOf(99L, 7L, 5L)
+        assertEquals(0, resolveSelectedPhotoIndex(ids, selectedId = -1L, legacyIndex = 2, hasStoredId = true))
+    }
+
+    @Test
+    fun `deleted pinned photo falls back to the newest photo`() {
+        val ids = listOf(99L, 7L, 5L)
+        assertEquals(0, resolveSelectedPhotoIndex(ids, selectedId = 42L, legacyIndex = 1, hasStoredId = true))
+    }
+
+    @Test
+    fun `legacy position above zero maps to the same index`() {
+        val ids = listOf(99L, 7L, 5L, 3L)
+        assertEquals(2, resolveSelectedPhotoIndex(ids, selectedId = -1L, legacyIndex = 2, hasStoredId = false))
+    }
+
+    @Test
+    fun `legacy position zero follows the newest photo`() {
+        val ids = listOf(99L, 7L, 5L)
+        assertEquals(0, resolveSelectedPhotoIndex(ids, selectedId = -1L, legacyIndex = 0, hasStoredId = false))
+    }
+
+    @Test
+    fun `legacy position past the end is clamped`() {
+        val ids = listOf(99L, 7L, 5L)
+        assertEquals(2, resolveSelectedPhotoIndex(ids, selectedId = -1L, legacyIndex = 9, hasStoredId = false))
+    }
+
+    @Test
+    fun `empty list always resolves to zero`() {
+        assertEquals(0, resolveSelectedPhotoIndex(emptyList(), selectedId = 5L, legacyIndex = 3, hasStoredId = true))
+    }
+
+    @Test
     fun `sample size keeps decoded image at or above target`() {
         assertEquals(4, calculateSampleSize(4000, 3000, 512))
         assertEquals(4, calculateSampleSize(2048, 1536, 512))
