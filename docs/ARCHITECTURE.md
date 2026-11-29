@@ -63,10 +63,13 @@ flowchart TD
 
 ### 小工具層
 
-- `PhotoWidgetProvider`：接收系統更新與上一張／下一張／重新整理廣播，使用 `goAsync` 在背景查詢 MediaStore 並更新 `RemoteViews`。
-- `PhotoWidgetStateStore`：以 SharedPreferences 依 `appWidgetId` 保存相片索引與控制圖示顯示狀態。
-- `PhotoWidgetLogic`：索引邊界與 Bitmap 取樣計算。
+- `PhotoWidgetProvider`：接收系統更新、尺寸變更與控制列顯示／隱藏廣播，使用 `goAsync` 在背景查詢 MediaStore 並更新 `RemoteViews`。
+- `CollageLayout`：定義預設拼貼版型與正規化多邊形相框座標。
+- `CollageRenderer`：依小工具尺寸合成拼貼 Bitmap，處理多邊形裁切、EXIF 轉正、外框圓角與框線間隔。
+- `PhotoWidgetStateStore`：以 SharedPreferences 依 `appWidgetId` 保存版型、逐框照片 ID 與控制圖示顯示狀態。
+- `PhotoWidgetLogic`：相框照片解析、索引邊界與 Bitmap 取樣計算。
 - `PhotoWidgetUpdater`：App 回到前景或權限變更時通知小工具更新。
+- `WidgetPhotoPickerActivity` 與對應 ViewModel／Screen：選擇版型、逐框指定照片、即時預覽，按「完成」一次套用。
 - 控制圖示預設隱藏，點擊底部區域後顯示，並以 Handler 在 4 秒後送出隱藏廣播。
 - `util/MediaPermissions.kt`：Activity 與小工具共用的相片權限判斷。
 
@@ -111,14 +114,16 @@ flowchart TD
 
 ## 小工具圖片管線
 
-1. 以小工具目前尺寸計算目標長邊，上限 512px。
-2. 以 `BitmapFactory` 讀取 bounds 後計算 `inSampleSize`，使用 RGB_565 降低記憶體用量。
-3. 依 EXIF orientation 旋轉或翻轉，再縮放至上限尺寸。
-4. 以 `RemoteViews.setImageViewBitmap` 傳給 Launcher，避免超過 Binder 大小限制。
+1. 依 `getAppWidgetOptions` 回報的尺寸計算目標寬高，以對應比例合成拼貼，長邊上限 512px，使用 RGB_565 降低記憶體與 Binder 傳輸量。
+2. 每個相框依 bounding box 以 `BitmapFactory` 讀取 bounds 後計算 `inSampleSize`。
+3. 依 EXIF orientation 旋轉或翻轉後，以 centerCrop 繪入多邊形裁切區域，繪製完成立即回收該框 Bitmap。
+4. 各框以背景色描邊形成間隔，外框套用圓角。
+5. 以 `RemoteViews.setImageViewBitmap` 傳給 Launcher；`ImageView` 使用 `fitXY`。Bitmap 比例已依小工具尺寸產生，因此能填滿版面且拉伸幅度極小；尺寸無法取得時退回正方形。
 
 ## 已知技術限制
 
-- 桌面小工具受 `RemoteViews` 限制，不支援雙指縮放、任意手勢拖曳與 Compose `HorizontalPager`；改以調整尺寸與左右按鈕操作。
+- 桌面小工具受 `RemoteViews` 限制，不支援雙指縮放、任意手勢拖曳與 Compose `HorizontalPager`；改以調整尺寸與編輯頁操作。
+- 小工具內無法直接點選個別相框，需開啟編輯頁調整。
 - 控制圖示自動隱藏依賴 App 程序存活，程序被系統回收時可能延後隱藏。
 - 小工具僅載入最近 500 張相片。
 - 裁切屬於破壞式編輯，套用後無法逐筆復原先前筆畫。

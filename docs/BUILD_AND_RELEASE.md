@@ -61,7 +61,7 @@ apksigner verify --verbose --print-certs app/build/outputs/apk/prerelease/app-pr
 6. 淺色及深色模式。
 7. 照片瀏覽控制列與系統列顯示／隱藏。
 8. 大型圖庫分頁載入、日期排序與刪除後照片位置。
-9. 主畫面小工具加入、調整尺寸、左右切換、重新整理回到第一張、權限提示與多個小工具獨立狀態。
+9. 主畫面小工具加入、調整尺寸、7 種拼貼版型切換、逐框指定照片、權限提示與多個小工具獨立狀態。
 
 ## GitHub Pre-release
 

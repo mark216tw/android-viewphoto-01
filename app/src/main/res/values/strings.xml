@@ -1,14 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_name">相片小工具</string>
-    <string name="widget_description">以 2x2 顯示相片，可調整大小、左右切換與開啟相片選單。</string>
-    <string name="widget_photo_content_description">相片：%1$s</string>
+    <string name="widget_description">以拼貼版型顯示多張相片，可選擇版型並設定每個相框的照片。</string>
     <string name="widget_photo_content_description_default">相片小工具預覽</string>
-    <string name="widget_previous">上一張相片</string>
-    <string name="widget_next">下一張相片</string>
-    <string name="widget_picker">選擇相片</string>
+    <string name="widget_collage_content_description">拼貼相片小工具（%1$s）</string>
+    <string name="widget_picker">編輯拼貼</string>
     <string name="widget_loading">正在載入相片…</string>
     <string name="widget_empty">尚無相片</string>
     <string name="widget_permission_required">開啟 App 並授予相片存取權限</string>
     <string name="widget_load_error">無法讀取相片</string>
+
+    <string name="collage_single">單張</string>
+    <string name="collage_two_horizontal">左右兩格</string>
+    <string name="collage_two_vertical">上下兩格</string>
+    <string name="collage_one_large_two_small">一大兩小</string>
+    <string name="collage_one_large_three_small">一大三小</string>
+    <string name="collage_grid_2x2">四宮格</string>
+    <string name="collage_grid_3x3">九宮格</string>
+
+    <string name="picker_title">編輯小工具拼貼</string>
+    <string name="picker_done">完成</string>
+    <string name="picker_back">返回</string>
+    <string name="picker_layout_section">拼貼版型</string>
+    <string name="picker_frame_section">選擇相框</string>
+    <string name="picker_frame_label">相框 %1$d</string>
+    <string name="picker_tap_frame_hint">點選相框後，再從下方選擇照片</string>
+    <string name="picker_photo_placeholder">尚未選擇照片</string>
+    <string name="picker_permission_title">允許查看圖片</string>
+    <string name="picker_permission_message">需要相片存取權限，才能選擇要顯示在小工具的照片。</string>
+    <string name="picker_permission_action">允許存取</string>
+    <string name="picker_load_error_title">無法讀取圖片</string>
+    <string name="picker_retry">再試一次</string>
+    <string name="picker_empty_title">還沒有圖片</string>
+    <string name="picker_empty_message">拍攝或下載圖片後，會顯示在這裡。</string>
+    <string name="picker_refresh">重新整理</string>
+    <string name="picker_selected">目前已選擇</string>
 </resources>

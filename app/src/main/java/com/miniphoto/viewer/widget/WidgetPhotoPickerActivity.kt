@@ -17,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.miniphoto.viewer.data.Photo
 import com.miniphoto.viewer.ui.theme.MiniPhotoTheme
 import com.miniphoto.viewer.util.hasImageReadPermission
 import com.miniphoto.viewer.util.imageReadPermissions
@@ -36,6 +35,7 @@ class WidgetPhotoPickerActivity : ComponentActivity() {
             finish()
             return
         }
+        viewModel.initialize(appWidgetId)
         enableEdgeToEdge()
         val darkTheme = storeDisplayModeIsDark()
         setContent {
@@ -54,10 +54,12 @@ class WidgetPhotoPickerActivity : ComponentActivity() {
                     state = state,
                     hasPermission = hasPermission,
                     requestPermission = { permissionLauncher.launch(imageReadPermissions()) },
-                    selectedPhotoId = remember { PhotoWidgetStateStore(this).photoId(appWidgetId) },
-                    onSelect = ::selectPhoto,
+                    onSelectLayout = viewModel::selectLayout,
+                    onSelectFrame = viewModel::selectFrame,
+                    onSelectPhoto = viewModel::assignPhoto,
                     onRetry = viewModel::load,
                     onClose = { finish() },
+                    onDone = ::saveAndClose,
                 )
             }
         }
@@ -80,10 +82,15 @@ class WidgetPhotoPickerActivity : ComponentActivity() {
         }
     }
 
-    private fun selectPhoto(photo: Photo, index: Int) {
+    private fun saveAndClose() {
+        val state = viewModel.uiState.value
+        if (state.framePhotoIds.isEmpty()) {
+            finish()
+            return
+        }
         val store = PhotoWidgetStateStore(this)
-        store.setPhotoId(appWidgetId, photo.id)
-        store.setPhotoIndex(appWidgetId, index)
+        store.setLayoutId(appWidgetId, state.layout.id)
+        store.setFramePhotoIds(appWidgetId, state.framePhotoIds)
         PhotoWidgetUpdater.requestUpdate(this)
         setResult(RESULT_OK)
         finish()

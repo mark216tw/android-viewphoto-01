@@ -4,6 +4,71 @@
 
 ---
 
+## 2026-11-29 - v1.4.1（versionCode 16）
+
+### 目標
+修正小工具調整成非正方形後，拼貼照片無法填滿版面、上下或左右出現深色邊的問題。
+
+### 變更
+- `widget/PhotoWidgetLogic.kt`：新增 `calculateWidgetBitmapSize`，依直向／橫向取用 AppWidget options 的 min/max 寬高換算目標 px。
+- `widget/PhotoWidgetProvider.kt`：`renderWidget` 讀取 `getAppWidgetOptions`，以實際比例作為 `CollageRenderer` 的目標寬高，取代固定正方形。
+- `res/layout/photo_widget.xml`：`widget_image` 的 `scaleType` 由 `fitCenter` 改為 `fitXY`，確保滿版。
+- `PhotoWidgetLogicTest.kt`：新增尺寸換算、零值退回與最小 1px 測試。
+- 版本更新為 `versionCode 16`、`versionName 1.4.1`。
+
+### 問題與解法
+- 舊版固定以 512×512 正方形合成，搭配 `fitCenter`，非正方形小工具就會留深色邊。
+- 改以 AppWidget options 的尺寸產生對應比例 bitmap，再以 `fitXY` 填滿；比例已相符，拉伸幅度極小。
+- `ACTION_APPWIDGET_OPTIONS_CHANGED` 原本即會重繪，調整大小後會自動套用新比例。
+
+### 待辦／已知限制
+- 舊版 Launcher 可能無法可靠回報尺寸，無效時退回正方形並可能出現輕微拉伸。
+- 尚未在不同廠牌 Launcher 實測 4x2、2x4 等極端比例。
+
+## 2026-11-29 - v1.4.0（versionCode 15）
+
+### 目標
+調整拼貼版型：移除斜線分割版型，新增「一大三小」與「九宮格」，讓矩形版型排列更直覺。
+
+### 變更
+- `widget/CollageLayout.kt`：移除 `DIAGONAL_TWO`、`DIAGONAL_THREE` 與僅供斜線使用的 `polygon(...)`；新增 `ONE_LARGE_THREE_SMALL`（左大滿高、右側三框上下均分）與 `GRID_3X3`（九格等分）。
+- 版型順序調整為：單張、左右兩格、上下兩格、一大兩小、一大三小、四宮格、九宮格。
+- `res/values/strings.xml`：移除斜線版型文案，新增「一大三小」「九宮格」。
+- `README.md`、`docs/USER_GUIDE.md`：更新版型清單描述。
+- 版本更新為 `versionCode 15`、`versionName 1.4.0`。
+
+### 問題與解法
+- 舊小工具若曾儲存斜線版型 ID，`CollageLayouts.byId` 找不到時會自動退回單張，無需額外遷移。
+
+### 待辦／已知限制
+- 未於實機逐一檢視九宮格在極小尺寸下的框線間距。
+
+## 2026-11-29 - v1.3.0（versionCode 14）
+
+### 目標
+讓桌面小工具支援可選擇的拼貼版型，並可為每個相框各自選擇不同照片。
+
+### 變更
+- 新增 `widget/CollageLayout.kt`：7 種預設版型（單張、左右、上下、一大兩小、四宮格、斜線對切、斜線三格）與正規化多邊形座標。
+- 新增 `widget/CollageRenderer.kt`：把多框照片合成一張 Bitmap，支援多邊形裁切、EXIF 轉正、外框圓角與框線間隔。
+- `PhotoWidgetProvider.kt`：改用拼貼渲染；移除上一張／下一張與相關廣播，控制列只保留編輯按鈕。
+- `PhotoWidgetStateStore.kt`：新增版型與逐框照片 ID 儲存；第 0 框沿用舊版 `photo_id` 遷移。
+- `PhotoWidgetLogic.kt`：新增 `resolveFramePhotoIndex`；未指定或照片被刪除時依相框索引退回最近照片。
+- `WidgetPhotoPickerViewModel.kt`、`WidgetPhotoPickerScreen.kt`、`WidgetPhotoPickerActivity.kt`：改為版型選擇、相框選擇、即時預覽與「完成」一次套用。
+- `photo_widget.xml`、`strings.xml`：控制列改為單一編輯按鈕，新增版型與編輯頁文案。
+- 版本更新為 `versionCode 14`、`versionName 1.3.0`。
+
+### 問題與解法
+- RemoteViews 不支援自訂 View 與斜線裁切，因此改在 App 端以 Canvas／Path 合成整張拼貼 Bitmap，再交給 ImageView 顯示。
+- 新舊資料相容：沒有版型記錄時視為單張；沒有逐框 ID 時第 0 框沿用舊 `photo_id`。
+- 為避免超過 `RemoteViews` 的 Binder 傳輸限制，拼貼以正方形合成、邊長 512px、RGB_565，逐框解碼後立即回收。
+
+### 待辦／已知限制
+- 小工具內無法直接點選個別相框，需開啟編輯頁。
+- 未指定相框會自動帶入最近照片；照片少於相框數時該框留空。
+- Launcher 的小工具預覽仍為靜態示意，無法顯示實際拼貼。
+- 拼貼以正方形合成；小工具調成非正方形時會置中並留深色邊，避免裁切相框。
+
 ## 2026-11-29 - v1.2.1（versionCode 13）
 
 ### 目標
