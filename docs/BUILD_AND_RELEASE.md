@@ -25,7 +25,7 @@ java -version
 
 ### prerelease
 
-供測試發行，目前版本名稱為 `1.1.7-prerelease`，啟用 R8 程式碼壓縮與資源縮減，並使用 Debug 金鑰簽署。
+供測試發行，目前版本名稱為 `1.5.2-prerelease`，啟用 R8 程式碼壓縮與資源縮減，並使用 Debug 金鑰簽署。
 
 ```powershell
 .\gradlew.bat clean assemblePrerelease
@@ -62,19 +62,20 @@ apksigner verify --verbose --print-certs app/build/outputs/apk/prerelease/app-pr
 7. 照片瀏覽控制列與系統列顯示／隱藏。
 8. 大型圖庫分頁載入、日期排序與刪除後照片位置。
 9. 主畫面小工具加入、調整尺寸、7 種拼貼版型切換、逐框指定照片、權限提示與多個小工具獨立狀態。
+10. 影片瀏覽、篩選、縮圖與片長、內建播放、播放失敗重試與外部播放，以及資料夾影片權限提示。
 
 ## GitHub Pre-release
 
 建議標籤格式：
 
 ```text
-v1.1.7-prerelease
+v1.5.2-prerelease
 ```
 
-使用 GitHub CLI：
+使用 GitHub CLI（發行說明僅包含本版內容）：
 
 ```powershell
-gh release create v1.1.7-prerelease app/build/outputs/apk/prerelease/app-prerelease.apk --prerelease --title "1.1.7-prerelease" --notes-file RELEASE_NOTES.md
+gh release create v1.5.2-prerelease app/build/outputs/apk/prerelease/app-prerelease.apk --prerelease --title "1.5.2-prerelease" --notes-file <本版發行說明>
 ```
 
 建立前建議先產生最新 APK：

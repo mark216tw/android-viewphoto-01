@@ -34,8 +34,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.miniphoto.viewer.ui.GalleryApp
 import com.miniphoto.viewer.ui.theme.MiniPhotoTheme
+import com.miniphoto.viewer.util.hasFullVideoReadPermission
 import com.miniphoto.viewer.util.hasImageReadPermission
-import com.miniphoto.viewer.util.imageReadPermissions
+import com.miniphoto.viewer.util.hasVideoReadPermission
+import com.miniphoto.viewer.util.mediaReadPermissions
 import com.miniphoto.viewer.widget.PhotoWidgetUpdater
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -80,16 +82,23 @@ class MainActivity : ComponentActivity() {
 
             MiniPhotoTheme(darkTheme = darkTheme) {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
+                val folderMedia by viewModel.folderMedia.collectAsStateWithLifecycle()
                 val externalPhotoRequest by viewModel.externalPhotoRequest.collectAsStateWithLifecycle()
                 val permissionGranted by viewModel.hasImagePermission.collectAsStateWithLifecycle()
+                val videoPermissionGranted by viewModel.hasVideoPermission.collectAsStateWithLifecycle()
+                val fullVideoPermissionGranted by viewModel.hasFullVideoPermission.collectAsStateWithLifecycle()
                 val writePermissionGranted by viewModel.hasWritePermission.collectAsStateWithLifecycle()
                 var pendingDeleteUri by remember { mutableStateOf<Uri?>(null) }
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) {
-                    val granted = hasImagePermission()
-                    viewModel.setImagePermission(granted)
-                    if (granted) viewModel.refresh()
+                    val imageGranted = hasImagePermission()
+                    val videoGranted = hasVideoPermission()
+                    val fullVideoGranted = hasFullVideoPermission()
+                    viewModel.setImagePermission(imageGranted)
+                    viewModel.setVideoPermission(videoGranted)
+                    viewModel.setFullVideoPermission(fullVideoGranted)
+                    if (imageGranted || videoGranted) viewModel.refresh()
                     PhotoWidgetUpdater.requestUpdate(this@MainActivity)
                 }
                 val writePermissionLauncher = rememberLauncherForActivityResult(
@@ -119,8 +128,12 @@ class MainActivity : ComponentActivity() {
 
                 GalleryApp(
                     state = state,
-                    hasPermission = permissionGranted,
-                    requestPermission = { permissionLauncher.launch(imageReadPermissions()) },
+                    folderMedia = folderMedia,
+                    hasPermission = permissionGranted || videoPermissionGranted,
+                    hasVideoPermission = videoPermissionGranted,
+                    hasFullVideoPermission = fullVideoPermissionGranted,
+                    loadFolderMedia = viewModel::loadFolderMedia,
+                    requestPermission = { permissionLauncher.launch(mediaReadPermissions()) },
                     refresh = viewModel::refresh,
                     loadMore = viewModel::loadMore,
                     share = { sharePhoto(it) },
@@ -153,10 +166,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val granted = hasImagePermission()
-        viewModel.setImagePermission(granted)
+        val imageGranted = hasImagePermission()
+        val videoGranted = hasVideoPermission()
+        val fullVideoGranted = hasFullVideoPermission()
+        viewModel.setImagePermission(imageGranted)
+        viewModel.setVideoPermission(videoGranted)
+        viewModel.setFullVideoPermission(fullVideoGranted)
         viewModel.setWritePermission(hasWritePermission())
-        if (granted) viewModel.refresh()
+        if (imageGranted || videoGranted) viewModel.refresh()
         PhotoWidgetUpdater.requestUpdate(this)
     }
 
@@ -197,16 +214,22 @@ class MainActivity : ComponentActivity() {
 
     private fun hasImagePermission(): Boolean = hasImageReadPermission()
 
+    private fun hasVideoPermission(): Boolean = hasVideoReadPermission()
+
+    private fun hasFullVideoPermission(): Boolean = hasFullVideoReadPermission()
+
     private fun hasWritePermission(): Boolean = Build.VERSION.SDK_INT > Build.VERSION_CODES.P ||
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
 
     private fun sharePhoto(uri: Uri) {
+        val mimeType = contentResolver.getType(uri) ?: "image/*"
+        val chooserTitle = if (mimeType.startsWith("video/")) "分享影片" else "分享圖片"
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "image/*"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "分享圖片"))
+        }, chooserTitle))
     }
 
     private fun deletePhoto(uri: Uri, launchRequest: (IntentSenderRequest) -> Unit) {

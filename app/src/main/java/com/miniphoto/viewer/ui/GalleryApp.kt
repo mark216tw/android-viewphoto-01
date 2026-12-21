@@ -40,12 +40,17 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,13 +79,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.miniphoto.viewer.DisplayMode
 import com.miniphoto.viewer.ExternalOpenMode
 import com.miniphoto.viewer.ExternalPhotoRequest
+import com.miniphoto.viewer.FolderMediaState
 import com.miniphoto.viewer.GalleryUiState
+import com.miniphoto.viewer.R
 import com.miniphoto.viewer.data.Photo
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -94,6 +103,7 @@ private sealed interface Screen {
     data class Viewer(
         val initialPhotoId: Long,
         val bucketId: String?,
+        val mediaFilter: MediaFilter = MediaFilter.ALL,
         val viewport: PhotoViewport = PhotoViewport(),
     ) : Screen
     data class ExternalViewer(
@@ -104,12 +114,47 @@ private sealed interface Screen {
         val photo: Photo,
         val viewport: PhotoViewport,
         val bucketId: String?,
+        val mediaFilter: MediaFilter = MediaFilter.ALL,
         val returnToExternal: Boolean = false,
         val directExternalEdit: Boolean = false,
     ) : Screen
 }
 
 private enum class GallerySection { PHOTOS, FOLDERS }
+
+private enum class MediaFilter { ALL, PHOTOS, VIDEOS }
+
+private fun filterMedia(items: List<Photo>, bucketId: String?, filter: MediaFilter): List<Photo> =
+    items.filter { item ->
+        val matchesBucket = bucketId == null || item.bucketId == bucketId
+        val matchesType = when (filter) {
+            MediaFilter.ALL -> true
+            MediaFilter.PHOTOS -> !item.isVideo
+            MediaFilter.VIDEOS -> item.isVideo
+        }
+        matchesBucket && matchesType
+    }
+
+private fun formatFolderCount(items: List<Photo>): String {
+    val photoCount = items.count { !it.isVideo }
+    val videoCount = items.count { it.isVideo }
+    return when {
+        photoCount > 0 && videoCount > 0 -> "$photoCount 張・$videoCount 部"
+        videoCount > 0 -> "$videoCount 部影片"
+        else -> "$photoCount 張"
+    }
+}
+
+private fun formatGridCount(items: List<Photo>, hasMore: Boolean): String {
+    val suffix = if (hasMore) "+" else ""
+    val photoCount = items.count { !it.isVideo }
+    val videoCount = items.count { it.isVideo }
+    return when {
+        photoCount > 0 && videoCount > 0 -> "$photoCount$suffix 張・$videoCount$suffix 部影片"
+        videoCount > 0 -> "$videoCount$suffix 部影片"
+        else -> "$photoCount$suffix 張圖片"
+    }
+}
 
 private data class ViewerPosition(
     val photoId: Long,
@@ -146,7 +191,11 @@ internal fun resolveViewerIndex(
 @Composable
 fun GalleryApp(
     state: GalleryUiState,
+    folderMedia: FolderMediaState,
     hasPermission: Boolean,
+    hasVideoPermission: Boolean,
+    hasFullVideoPermission: Boolean,
+    loadFolderMedia: (String?) -> Unit,
     requestPermission: () -> Unit,
     refresh: () -> Unit,
     loadMore: () -> Unit,
@@ -166,6 +215,7 @@ fun GalleryApp(
     var screen: Screen by remember { mutableStateOf(Screen.Gallery) }
     var gallerySection by remember { mutableStateOf(GallerySection.PHOTOS) }
     var selectedBucketId by remember { mutableStateOf<String?>(null) }
+    var mediaFilter by remember { mutableStateOf(MediaFilter.ALL) }
     val photoGridState = rememberLazyGridState()
     val folderGridState = rememberLazyGridState()
     var viewerPosition by remember { mutableStateOf<ViewerPosition?>(null) }
@@ -194,6 +244,7 @@ fun GalleryApp(
     val returnToFolderList = {
         gallerySection = GallerySection.FOLDERS
         selectedBucketId = null
+        loadFolderMedia(null)
     }
     BackHandler(
         enabled = screen == Screen.Gallery &&
@@ -210,7 +261,7 @@ fun GalleryApp(
                     Screen.Gallery
                 }
                 current.returnToExternal -> Screen.ExternalViewer(current.photo, current.viewport)
-                else -> Screen.Viewer(current.photo.id, current.bucketId, current.viewport)
+                else -> Screen.Viewer(current.photo.id, current.bucketId, current.mediaFilter, current.viewport)
             }
             is Screen.ExternalViewer -> {
                 clearExternalPhoto()
@@ -228,26 +279,35 @@ fun GalleryApp(
         when (target) {
             Screen.Gallery -> GalleryScreen(
                 state = state,
+                folderMedia = folderMedia,
                 hasPermission = hasPermission,
+                hasVideoPermission = hasVideoPermission,
+                hasFullVideoPermission = hasFullVideoPermission,
                 requestPermission = requestPermission,
                 refresh = refresh,
                 loadMore = loadMore,
                 section = gallerySection,
                 selectedBucketId = selectedBucketId,
+                mediaFilter = mediaFilter,
                 photoGridState = photoGridState,
                 folderGridState = folderGridState,
                 onSectionSelected = { section ->
                     gallerySection = section
-                    if (section == GallerySection.PHOTOS) selectedBucketId = null
+                    if (section == GallerySection.PHOTOS) {
+                        selectedBucketId = null
+                        loadFolderMedia(null)
+                    }
                 },
                 onFolderSelected = { bucketId ->
                     gallerySection = GallerySection.FOLDERS
                     selectedBucketId = bucketId
+                    loadFolderMedia(bucketId)
                 },
+                onMediaFilterSelected = { filter -> mediaFilter = filter },
                 onFolderBack = returnToFolderList,
                 openPhoto = { photo, bucketId ->
                     viewerPosition = ViewerPosition(photo.id, PhotoViewport())
-                    screen = Screen.Viewer(photo.id, bucketId)
+                    screen = Screen.Viewer(photo.id, bucketId, mediaFilter)
                 },
                 openSettings = { screen = Screen.Settings },
             )
@@ -257,8 +317,13 @@ fun GalleryApp(
                 close = { screen = Screen.Gallery },
             )
             is Screen.Viewer -> {
-                val viewerPhotos = remember(state.photos, target.bucketId) {
-                    state.photos.filter { target.bucketId == null || it.bucketId == target.bucketId }
+                val viewerSource = if (target.bucketId != null && folderMedia.bucketId == target.bucketId) {
+                    folderMedia.items
+                } else {
+                    state.photos
+                }
+                val viewerPhotos = remember(viewerSource, target.bucketId, target.mediaFilter) {
+                    filterMedia(viewerSource, target.bucketId, target.mediaFilter)
                 }
                 val preferredPhotoId = viewerPosition?.photoId ?: target.initialPhotoId
                 val initialIndex = resolveViewerIndex(
@@ -302,7 +367,7 @@ fun GalleryApp(
                     loadMore = loadMore,
                     edit = { photo, viewport ->
                         viewerPosition = ViewerPosition(photo.id, viewport)
-                        screen = Screen.Editor(photo, viewport, target.bucketId)
+                        screen = Screen.Editor(photo, viewport, target.bucketId, target.mediaFilter)
                     },
                 )
             }
@@ -343,7 +408,7 @@ fun GalleryApp(
                             Screen.Gallery
                         }
                         target.returnToExternal -> Screen.ExternalViewer(target.photo, target.viewport)
-                        else -> Screen.Viewer(target.photo.id, target.bucketId, target.viewport)
+                        else -> Screen.Viewer(target.photo.id, target.bucketId, target.mediaFilter, target.viewport)
                     }
                 },
                 saved = { outputUri ->
@@ -368,26 +433,41 @@ fun GalleryApp(
 @Composable
 private fun GalleryScreen(
     state: GalleryUiState,
+    folderMedia: FolderMediaState,
     hasPermission: Boolean,
+    hasVideoPermission: Boolean,
+    hasFullVideoPermission: Boolean,
     requestPermission: () -> Unit,
     refresh: () -> Unit,
     loadMore: () -> Unit,
     section: GallerySection,
     selectedBucketId: String?,
+    mediaFilter: MediaFilter,
     photoGridState: LazyGridState,
     folderGridState: LazyGridState,
     onSectionSelected: (GallerySection) -> Unit,
     onFolderSelected: (String) -> Unit,
+    onMediaFilterSelected: (MediaFilter) -> Unit,
     onFolderBack: () -> Unit,
     openPhoto: (Photo, String?) -> Unit,
     openSettings: () -> Unit,
 ) {
-    val selectedBucketName = remember(state.photos, selectedBucketId) {
-        state.photos.firstOrNull { it.bucketId == selectedBucketId }?.bucketName
+    val useFolderMedia = selectedBucketId != null && folderMedia.bucketId == selectedBucketId
+    val sourceItems = if (useFolderMedia && folderMedia.items.isNotEmpty()) {
+        folderMedia.items
+    } else if (useFolderMedia && !folderMedia.loading) {
+        folderMedia.items
+    } else {
+        state.photos
     }
-    val visiblePhotos = remember(state.photos, selectedBucketId) {
-        state.photos.filter { selectedBucketId == null || it.bucketId == selectedBucketId }
+    val selectedBucketName = remember(state.photos, sourceItems, selectedBucketId) {
+        sourceItems.firstOrNull { it.bucketId == selectedBucketId }?.bucketName
+            ?: state.photos.firstOrNull { it.bucketId == selectedBucketId }?.bucketName
     }
+    val visiblePhotos = remember(sourceItems, selectedBucketId, mediaFilter) {
+        filterMedia(sourceItems, selectedBucketId, mediaFilter)
+    }
+    val gridHasMore = if (useFolderMedia) false else state.hasMore
     val navigationItemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.onSecondary,
         selectedTextColor = MaterialTheme.colorScheme.secondary,
@@ -409,7 +489,7 @@ private fun GalleryScreen(
                                 if (section == GallerySection.FOLDERS && selectedBucketId == null) {
                                     "${state.photos.map { it.bucketId }.distinct().size}${if (state.hasMore) "+" else ""} 個資料夾"
                                 } else {
-                                    "${visiblePhotos.size}${if (state.hasMore) "+" else ""} 張圖片"
+                                    formatGridCount(visiblePhotos, gridHasMore)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -484,27 +564,69 @@ private fun GalleryScreen(
             )
             else -> {
                 if (section == GallerySection.FOLDERS && selectedBucketId == null) {
-                    FolderGrid(
-                        photos = state.photos,
-                        state = folderGridState,
-                        hasMore = state.hasMore,
-                        loadingMore = state.loadingMore,
-                        loadError = state.error,
-                        loadMore = loadMore,
-                        modifier = Modifier.padding(padding),
-                        openFolder = onFolderSelected,
-                    )
+                    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        if (!hasFullVideoPermission) {
+                            VideoPermissionBanner(onClick = requestPermission)
+                        }
+                        FolderGrid(
+                            photos = state.photos,
+                            state = folderGridState,
+                            hasMore = state.hasMore,
+                            loadingMore = state.loadingMore,
+                            loadError = state.error,
+                            loadMore = loadMore,
+                            modifier = Modifier.weight(1f),
+                            openFolder = onFolderSelected,
+                        )
+                    }
                 } else {
-                    PhotoGrid(
-                        photos = visiblePhotos,
-                        state = photoGridState,
-                        hasMore = state.hasMore,
-                        loadingMore = state.loadingMore,
-                        loadMore = loadMore,
-                        loadError = state.error,
-                        modifier = Modifier.padding(padding),
-                        openPhoto = { photo -> openPhoto(photo, selectedBucketId) },
-                    )
+                    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        if (!hasFullVideoPermission) {
+                            VideoPermissionBanner(onClick = requestPermission)
+                        }
+                        MediaFilterRow(
+                            selectedFilter = mediaFilter,
+                            onFilterSelected = onMediaFilterSelected,
+                        )
+                        if (useFolderMedia && folderMedia.loading && folderMedia.items.isEmpty()) {
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) { CircularProgressIndicator() }
+                        } else if (visiblePhotos.isEmpty()) {
+                            when {
+                                mediaFilter == MediaFilter.VIDEOS && !hasVideoPermission -> MessageState(
+                                    title = stringResource(R.string.video_empty_title),
+                                    message = stringResource(R.string.video_empty_message),
+                                    action = stringResource(R.string.video_permission_action),
+                                    onClick = requestPermission,
+                                )
+                                mediaFilter == MediaFilter.VIDEOS -> MessageState(
+                                    title = stringResource(R.string.video_empty_title),
+                                    message = stringResource(R.string.video_empty_message),
+                                    action = stringResource(R.string.media_filter_all),
+                                    onClick = { onMediaFilterSelected(MediaFilter.ALL) },
+                                )
+                                else -> MessageState(
+                                    title = stringResource(R.string.photo_empty_filtered_title),
+                                    message = stringResource(R.string.photo_empty_filtered_message),
+                                    action = stringResource(R.string.media_filter_all),
+                                    onClick = { onMediaFilterSelected(MediaFilter.ALL) },
+                                )
+                            }
+                        } else {
+                            PhotoGrid(
+                                photos = visiblePhotos,
+                                state = photoGridState,
+                                hasMore = gridHasMore,
+                                loadingMore = if (useFolderMedia) false else state.loadingMore,
+                                loadMore = loadMore,
+                                loadError = if (useFolderMedia) null else state.error,
+                                modifier = Modifier.weight(1f),
+                                openPhoto = { photo -> openPhoto(photo, selectedBucketId) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -581,6 +703,66 @@ private fun DisplayModeItem(
     )
 }
 
+@Composable
+private fun VideoPermissionBanner(onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.video_permission_banner),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = onClick) {
+                Text(stringResource(R.string.video_permission_action))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaFilterRow(
+    selectedFilter: MediaFilter,
+    onFilterSelected: (MediaFilter) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selectedFilter == MediaFilter.ALL,
+            onClick = { onFilterSelected(MediaFilter.ALL) },
+            label = { Text(stringResource(R.string.media_filter_all)) },
+        )
+        FilterChip(
+            selected = selectedFilter == MediaFilter.PHOTOS,
+            onClick = { onFilterSelected(MediaFilter.PHOTOS) },
+            label = { Text(stringResource(R.string.media_filter_photos)) },
+        )
+        FilterChip(
+            selected = selectedFilter == MediaFilter.VIDEOS,
+            onClick = { onFilterSelected(MediaFilter.VIDEOS) },
+            label = { Text(stringResource(R.string.media_filter_videos)) },
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhotoGrid(
@@ -612,17 +794,51 @@ private fun PhotoGrid(
                 )
             }
             items(datedPhotos, key = { it.id }) { photo ->
-                AsyncImage(
-                    model = photo.uri,
-                    contentDescription = photo.name,
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(124.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { openPhoto(photo) },
-                )
+                ) {
+                    if (photo.isVideo) {
+                        VideoThumbnail(
+                            uri = photo.uri,
+                            contentDescription = photo.name,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.video_badge_play),
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = formatDuration(photo.durationMillis),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    } else {
+                        AsyncImage(
+                            model = photo.uri,
+                            contentDescription = photo.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
         if (loadingMore || loadError != null) {
@@ -669,19 +885,47 @@ private fun FolderGrid(
     ) {
         items(folders, key = { it.first }) { (id, folderPhotos) ->
             val name = folderPhotos.firstOrNull()?.bucketName ?: "其他"
+            val cover = folderPhotos.first()
             Column(Modifier.clickable { openFolder(id) }) {
-                AsyncImage(
-                    model = folderPhotos.first().uri,
-                    contentDescription = name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(142.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
+                if (cover.isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(142.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        VideoThumbnail(
+                            uri = cover.uri,
+                            contentDescription = name,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.video_badge_play),
+                            tint = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(24.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .padding(2.dp),
+                        )
+                    }
+                } else {
+                    AsyncImage(
+                        model = cover.uri,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(142.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                }
                 Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                Text("${folderPhotos.size} 張", style = MaterialTheme.typography.bodySmall)
+                Text(formatFolderCount(folderPhotos), style = MaterialTheme.typography.bodySmall)
             }
         }
         if (loadingMore || loadError != null) {
@@ -797,6 +1041,7 @@ private fun PhotoViewer(
     }
     val currentPage = pagerState.currentPage.coerceIn(0, photos.lastIndex)
     val currentPhoto = photos[currentPage]
+    val context = LocalContext.current
 
     LaunchedEffect(pagerState, photos, initialIndex) {
         val validPage = initialIndex.coerceIn(0, photos.lastIndex)
@@ -860,8 +1105,14 @@ private fun PhotoViewer(
                     horizontalArrangement = Arrangement.SpaceAround,
                 ) {
                     ViewerAction(Icons.Rounded.Share, "分享") { share(currentPhoto.uri) }
-                    ViewerAction(Icons.Rounded.Edit, "編輯") {
-                        edit(currentPhoto, viewports[currentPhoto.id] ?: PhotoViewport())
+                    if (currentPhoto.isVideo) {
+                        ViewerAction(Icons.Rounded.OpenInNew, stringResource(R.string.video_open_external)) {
+                            openVideoExternally(context, currentPhoto)
+                        }
+                    } else {
+                        ViewerAction(Icons.Rounded.Edit, "編輯") {
+                            edit(currentPhoto, viewports[currentPhoto.id] ?: PhotoViewport())
+                        }
                     }
                     delete?.let { deletePhoto ->
                         ViewerAction(Icons.Rounded.Delete, "刪除") { deletePhoto(currentPhoto) }
@@ -875,12 +1126,20 @@ private fun PhotoViewer(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) { page ->
             val photo = photos[page]
-            ZoomablePhoto(
-                photo = photo,
-                viewport = viewports[photo.id] ?: PhotoViewport(),
-                onViewportChange = { viewports[photo.id] = it },
-                onTap = { controlsVisible = !controlsVisible },
-            )
+            if (photo.isVideo) {
+                VideoPlayerPage(
+                    video = photo,
+                    isActivePage = pagerState.currentPage == page,
+                    onTap = { controlsVisible = !controlsVisible },
+                )
+            } else {
+                ZoomablePhoto(
+                    photo = photo,
+                    viewport = viewports[photo.id] ?: PhotoViewport(),
+                    onViewportChange = { viewports[photo.id] = it },
+                    onTap = { controlsVisible = !controlsVisible },
+                )
+            }
         }
     }
 
@@ -902,10 +1161,16 @@ private fun ViewerAction(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 private fun PhotoInfoSheet(photo: Photo, dismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
-            Text("圖片資訊", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                if (photo.isVideo) stringResource(R.string.video_info_title) else "圖片資訊",
+                style = MaterialTheme.typography.headlineSmall,
+            )
             Spacer(Modifier.height(16.dp))
             InfoRow("檔案名稱", photo.name)
             InfoRow("解析度", "${photo.width} × ${photo.height}")
+            if (photo.isVideo) {
+                InfoRow(stringResource(R.string.video_info_duration), formatDuration(photo.durationMillis))
+            }
             InfoRow("檔案大小", formatFileSize(photo.size))
             InfoRow("資料夾", photo.bucketName)
             InfoRow("日期", DateFormat.getDateTimeInstance().format(Date(photo.dateTakenMillis)))

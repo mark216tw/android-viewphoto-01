@@ -4,6 +4,76 @@
 
 ---
 
+## 2026-12-21 - v1.5.2（versionCode 19）
+
+### 目標
+修正影片看得到但無法播放的問題，並提供錯誤提示與外部播放器備援開啟方式。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 修正 `AndroidView` 的 `factory` 與 `update` 連續呼叫兩次 `setVideoURI()` 導致準備流程被重置的問題（於 `factory` 立即設定 `tag = video.uri`）。
+  - 以 `FrameLayout` 置中包裹 `VideoView`，修正尺寸與 `SurfaceView` 版面配置，並將 `MediaController` 錨定到容器避免控制列無法顯示。
+  - 播放中不再於外層 `Box` 攔截點擊事件，避免吃掉控制列操作。
+  - 新增載入指示器、`playbackError` 錯誤畫面、「重試」與 `openVideoExternally()`（「外部播放」）。
+- `ui/GalleryApp.kt`：在影片檢視器底部工具列新增「外部播放」按鈕。
+- `res/values/strings.xml`：新增影片播放錯誤、重試、外部播放相關文案。
+- 版本更新為 `versionCode 19`、`versionName 1.5.2`。
+
+### 問題與解法
+- `factory` 未寫入 `view.tag`，第一次組成時 `update` 判定 `tag != video.uri` 又呼叫一次 `setVideoURI()`，打斷播放準備；修正後僅設定一次。
+- 先前 `setOnErrorListener` 靜默退回縮圖，若遇到系統 `VideoView` 不支援的編碼，使用者只會看到按鈕沒反應；現改顯示明確錯誤並提供一鍵外部播放器開啟。
+
+### 待辦／已知限制
+- 若裝置的內建解碼器不支援特定編碼（如某些 HEVC／MKV 檔），需透過「外部播放」交由支援該格式的播放器開啟。
+
+## 2026-12-21 - v1.5.1（versionCode 18）
+
+### 目標
+修正瀏覽資料夾時只看到照片、看不到資料夾內影片的問題。
+
+### 變更
+- `util/MediaPermissions.kt`：新增 `hasFullVideoReadPermission()`，區分完整影片權限與部分相片授權。
+- `data/PhotoRepository.kt`：新增 `loadFolderMedia(bucketId, includeImages, includeVideos)`，直接依 `BUCKET_ID` 查詢該資料夾內的全部相片與影片。
+- `MainViewModel.kt`：新增 `folderMedia` 狀態、`loadFolderMedia()` 與 `hasFullVideoPermission`；開啟資料夾時完整載入該目錄下所有相片與影片，重新整理時一併更新目前開啟的資料夾。
+- `MainActivity.kt`：同步追蹤並傳入 `hasFullVideoPermission` 與 `loadFolderMedia`。
+- `ui/GalleryApp.kt`：開啟資料夾時改用 `folderMedia` 作為資料來源；未取得完整影片權限時顯示「允許影片存取」提示卡片，可直接請求權限。
+- `res/values/strings.xml`：新增 `video_permission_banner`。
+- 版本更新為 `versionCode 18`、`versionName 1.5.1`。
+
+### 問題與解法
+- 舊版已授予 `READ_MEDIA_IMAGES` 後，升級不會自動重彈 `READ_MEDIA_VIDEO` 授權，且 `GalleryScreen` 只從全域前 120 筆分頁中篩選資料夾內容，導致較舊影片或未授權影片無法顯示。
+- 改為：未取得完整影片權限時顯示一鍵授權橫幅；點進資料夾時直接依 `BUCKET_ID` 查詢該資料夾全部圖片與影片。
+
+### 待辦／已知限制
+- 若影片存放在 `.nomedia` 目錄或尚未被 MediaStore 索引，仍無法透過 MediaStore 查到。
+
+## 2026-12-21 - v1.5.0（versionCode 17）
+
+### 目標
+在「相片」與「資料夾」功能中加入影片檢視與播放支援，讓使用者能瀏覽指定資料夾下的影片。
+
+### 變更
+- `AndroidManifest.xml`：新增 `READ_MEDIA_VIDEO` 權限宣告。
+- `util/MediaPermissions.kt`：新增 `hasVideoReadPermission()` 與 `mediaReadPermissions()`（保留小工具使用的 `imageReadPermissions()`）。
+- `data/Photo.kt`：新增 `isVideo`、`durationMillis` 欄位（預設值維持既有呼叫相容）。
+- `data/PhotoRepository.kt`：新增 `loadVideos()`、`videoItemId()`、`mergeMediaByDate()`，並同步監聽 `MediaStore.Video.Media` 變更。
+- `MainViewModel.kt`：分頁同時載入相片與影片並依時間合併，分開管理相片／影片權限與 offset。
+- `MainActivity.kt`：主畫面權限請求改用 `mediaReadPermissions()`，並依媒體實際 MIME type 決定分享類型（支援 `video/*`）。
+- 新增 `ui/VideoMedia.kt`：原生影片縮圖載入（`LruCache` 快取）、片長格式化與內建 `VideoView` + `MediaController` 播放元件。
+- `ui/GalleryApp.kt`：新增 `全部／相片／影片` 篩選 `FilterChip`（適用於「相片」與資料夾內）、影片縮圖與片長角標、資料夾相片／影片數量顯示、檢視器內建影片播放與影片資訊面板；影片隱藏「編輯」按鈕。
+- `res/values/strings.xml`：新增篩選與影片相關繁體中文文案。
+- `PhotoOrderingTest.kt`、`VideoMediaTest.kt`：新增影片 ID 與片長格式化單元測試。
+- 版本更新為 `versionCode 17`、`versionName 1.5.0`。
+
+### 問題與解法
+- `MediaStore.Images` 與 `MediaStore.Video` 的 `_ID` 可能重複，導致 `LazyVerticalGrid` 與檢視器索引衝突；以 `videoItemId = -rawId - 1L` 轉為負數 ID，維持 URI 不變並避免碰撞。
+- 專案未導入 `coil-video`，為避免新增外部依賴，改用 API 29+ `loadThumbnail` 與 API 26–28 `MediaMetadataRetriever` 產生影片縮圖，搭配記憶體 `LruCache`。
+- 小工具僅處理靜態圖片，`loadPhotos()` 保持只查詢圖片，避免影響既有拼貼小工具。
+
+### 待辦／已知限制
+- 尚未於實機驗證不同影片格式（如 HEVC、MKV）的縮圖與 `VideoView` 播放相容性。
+- 影片播放使用系統 `VideoView` 與 `MediaController`，無進階手勢快轉或背景播放。
+
 ## 2026-11-29 - v1.4.1（versionCode 16）
 
 ### 目標

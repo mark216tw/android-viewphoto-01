@@ -13,4 +13,6 @@ data class Photo(
     val bucketId: String,
     val bucketName: String,
     val mimeType: String,
+    val isVideo: Boolean = false,
+    val durationMillis: Long = 0L,
 )

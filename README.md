@@ -1,10 +1,11 @@
 # mini相片瀏覽器
 
-`mini相片瀏覽器` 是一款以 Kotlin 與 Jetpack Compose 開發的 Android 相片瀏覽及編輯應用程式。它能讀取裝置授權的圖片、依相片或資料夾瀏覽、查看圖片資訊，並提供畫筆、螢光筆、橡皮擦、模糊、裁切、旋轉、水平翻轉、分享與另存新檔等功能。
+`mini相片瀏覽器` 是一款以 Kotlin 與 Jetpack Compose 開發的 Android 相片瀏覽及編輯應用程式。它能讀取裝置授權的圖片與影片、依相片或資料夾瀏覽、查看媒體資訊，並提供畫筆、螢光筆、橡皮擦、模糊、裁切、旋轉、水平翻轉、分享與另存新檔等功能。
 
 ## 主要功能
 
-- 依時間瀏覽裝置相片，或依資料夾分類檢視。
+- 依時間瀏覽裝置相片與影片，或依資料夾分類檢視，並可切換「全部／相片／影片」篩選。
+- 影片顯示縮圖與片長，可於檢視器內播放、查看影片資訊，播放失敗時可重試或改用外部播放器開啟。
 - 單擊切換瀏覽控制列，雙擊放大或還原，雙指縮放與拖曳。
 - 照片瀏覽最大放大 30 倍，縮放時以雙指中心為定位點。
 - 照片瀏覽控制列隱藏時，同步進入沉浸式全螢幕瀏覽。
@@ -89,6 +90,7 @@ app/src/main/java/com/miniphoto/viewer/
 `-- ui/
     |-- GalleryApp.kt
     |-- PhotoEditorScreen.kt
+    |-- VideoMedia.kt
     |-- ZoomablePhoto.kt
     `-- theme/Theme.kt
 ```
@@ -103,7 +105,7 @@ app/src/main/java/com/miniphoto/viewer/
 
 ## 隱私與權限
 
-應用程式只讀取使用者授權的圖片。Android 13 以上使用 `READ_MEDIA_IMAGES`，Android 14 另支援使用者選取的媒體存取權；較舊版本使用對應的外部儲存權限。Android 8、9 只在儲存或刪除時要求寫入權限。分享暫存檔透過 `FileProvider` 提供，編輯輸出儲存在 `Pictures/MiniPhotoViewer`；含透明度的圖片輸出為 PNG，其餘輸出為 JPEG。
+應用程式只讀取使用者授權的圖片與影片。Android 13 以上使用 `READ_MEDIA_IMAGES` 與 `READ_MEDIA_VIDEO`，Android 14 另支援使用者選取的媒體存取權；較舊版本使用對應的外部儲存權限。Android 8、9 只在儲存或刪除時要求寫入權限。分享暫存檔透過 `FileProvider` 提供，編輯輸出儲存在 `Pictures/MiniPhotoViewer`；含透明度的圖片輸出為 PNG，其餘輸出為 JPEG。
 
 ## 授權
 

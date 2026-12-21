@@ -9,14 +9,16 @@ import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.miniphoto.viewer.data.Photo
+import com.miniphoto.viewer.data.PhotoPage
 import com.miniphoto.viewer.data.PhotoRepository
+import com.miniphoto.viewer.data.mergeMediaByDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class DisplayMode {
@@ -44,20 +46,36 @@ data class GalleryUiState(
     val error: String? = null,
 )
 
+data class FolderMediaState(
+    val bucketId: String? = null,
+    val items: List<Photo> = emptyList(),
+    val loading: Boolean = false,
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PhotoRepository(application)
     private val preferences = application.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE)
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
+    private val _folderMedia = MutableStateFlow(FolderMediaState())
+    val folderMedia: StateFlow<FolderMediaState> = _folderMedia.asStateFlow()
     private val _externalPhotoRequest = MutableStateFlow<ExternalPhotoRequest?>(null)
     val externalPhotoRequest: StateFlow<ExternalPhotoRequest?> = _externalPhotoRequest.asStateFlow()
     private val _hasImagePermission = MutableStateFlow(false)
     val hasImagePermission: StateFlow<Boolean> = _hasImagePermission.asStateFlow()
+    private val _hasVideoPermission = MutableStateFlow(false)
+    val hasVideoPermission: StateFlow<Boolean> = _hasVideoPermission.asStateFlow()
+    private val _hasFullVideoPermission = MutableStateFlow(false)
+    val hasFullVideoPermission: StateFlow<Boolean> = _hasFullVideoPermission.asStateFlow()
     private val _hasWritePermission = MutableStateFlow(true)
     val hasWritePermission: StateFlow<Boolean> = _hasWritePermission.asStateFlow()
     private var pageJob: Job? = null
+    private var folderJob: Job? = null
     private var observerJob: Job? = null
-    private var nextOffset = 0
+    private var nextPhotoOffset = 0
+    private var nextVideoOffset = 0
+    private var hasMorePhotos = true
+    private var hasMoreVideos = true
     private val _displayMode = MutableStateFlow(
         DisplayMode.fromStoredValue(preferences.getString(DISPLAY_MODE_KEY, null))
     )
@@ -67,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             observerJob?.cancel()
             observerJob = viewModelScope.launch {
                 delay(MEDIA_CHANGE_DEBOUNCE_MILLIS)
-                if (_hasImagePermission.value) refresh()
+                if (_hasImagePermission.value || _hasVideoPermission.value) refresh()
             }
         }
     }
@@ -78,22 +96,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         pageJob?.cancel()
-        nextOffset = 0
-        val refreshLimit = maxOf(PAGE_SIZE, _uiState.value.photos.size)
+        val canReadImages = _hasImagePermission.value
+        val canReadVideos = _hasVideoPermission.value
+        nextPhotoOffset = 0
+        nextVideoOffset = 0
+        hasMorePhotos = canReadImages
+        hasMoreVideos = canReadVideos
+        val currentPhotos = _uiState.value.photos
+        val refreshPhotoLimit = maxOf(PAGE_SIZE, currentPhotos.count { !it.isVideo })
+        val refreshVideoLimit = maxOf(PAGE_SIZE, currentPhotos.count { it.isVideo })
         pageJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, loadingMore = false, error = null) }
             try {
-                val page = repository.loadPhotos(offset = 0, limit = refreshLimit)
-                nextOffset = page.photos.size
+                val photoPage = if (canReadImages) {
+                    loadPhotoPageSafely(offset = 0, limit = refreshPhotoLimit)
+                } else {
+                    PhotoPage(emptyList(), false)
+                }
+                val videoPage = if (canReadVideos) {
+                    loadVideoPageSafely(offset = 0, limit = refreshVideoLimit)
+                } else {
+                    PhotoPage(emptyList(), false)
+                }
+                nextPhotoOffset = photoPage.photos.size
+                nextVideoOffset = videoPage.photos.size
+                hasMorePhotos = photoPage.hasMore
+                hasMoreVideos = videoPage.hasMore
                 _uiState.value = GalleryUiState(
-                    photos = page.photos,
-                    hasMore = page.hasMore,
+                    photos = mergeMediaByDate(photoPage.photos, videoPage.photos),
+                    hasMore = hasMorePhotos || hasMoreVideos,
                 )
+                _folderMedia.value.bucketId?.let { loadFolderMedia(it) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(loading = false, error = error.message ?: "無法讀取圖片")
+                    it.copy(loading = false, error = error.message ?: "無法讀取媒體")
                 }
             }
         }
@@ -101,30 +139,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadMore() {
         val state = _uiState.value
-        if (!_hasImagePermission.value || state.loading || state.loadingMore || !state.hasMore || pageJob?.isActive == true) {
+        val canLoadAny = _hasImagePermission.value || _hasVideoPermission.value
+        if (!canLoadAny || state.loading || state.loadingMore || !state.hasMore || pageJob?.isActive == true) {
             return
         }
         pageJob = viewModelScope.launch {
             _uiState.update { it.copy(loadingMore = true, error = null) }
             try {
-                val page = repository.loadPhotos(offset = nextOffset, limit = PAGE_SIZE)
-                nextOffset += page.photos.size
+                val photoPage = if (_hasImagePermission.value && hasMorePhotos) {
+                    loadPhotoPageSafely(offset = nextPhotoOffset, limit = PAGE_SIZE)
+                } else {
+                    PhotoPage(emptyList(), false)
+                }
+                val videoPage = if (_hasVideoPermission.value && hasMoreVideos) {
+                    loadVideoPageSafely(offset = nextVideoOffset, limit = PAGE_SIZE)
+                } else {
+                    PhotoPage(emptyList(), false)
+                }
+                nextPhotoOffset += photoPage.photos.size
+                nextVideoOffset += videoPage.photos.size
+                hasMorePhotos = photoPage.hasMore
+                hasMoreVideos = videoPage.hasMore
                 _uiState.update { current ->
                     current.copy(
-                        photos = (current.photos + page.photos).distinctBy { it.uri },
+                        photos = mergeMediaByDate(current.photos, photoPage.photos + videoPage.photos),
                         loadingMore = false,
-                        hasMore = page.hasMore,
+                        hasMore = hasMorePhotos || hasMoreVideos,
                     )
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(loadingMore = false, error = error.message ?: "無法載入更多圖片")
+                    it.copy(loadingMore = false, error = error.message ?: "無法載入更多媒體")
                 }
             }
         }
     }
+
+    fun loadFolderMedia(bucketId: String?) {
+        folderJob?.cancel()
+        if (bucketId == null) {
+            _folderMedia.value = FolderMediaState()
+            return
+        }
+        val canReadImages = _hasImagePermission.value
+        val canReadVideos = _hasVideoPermission.value
+        folderJob = viewModelScope.launch {
+            _folderMedia.update { current ->
+                if (current.bucketId == bucketId) current.copy(loading = true)
+                else FolderMediaState(bucketId = bucketId, loading = true)
+            }
+            try {
+                val items = repository.loadFolderMedia(
+                    bucketId = bucketId,
+                    includeImages = canReadImages,
+                    includeVideos = canReadVideos,
+                )
+                _folderMedia.value = FolderMediaState(
+                    bucketId = bucketId,
+                    items = items,
+                    loading = false,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: SecurityException) {
+                val fallback = if (canReadImages) {
+                    runCatching {
+                        repository.loadFolderMedia(bucketId, includeImages = true, includeVideos = false)
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                _folderMedia.value = FolderMediaState(
+                    bucketId = bucketId,
+                    items = fallback,
+                    loading = false,
+                )
+            }
+        }
+    }
+
+    private suspend fun loadPhotoPageSafely(offset: Int, limit: Int): PhotoPage =
+        try {
+            repository.loadPhotos(offset = offset, limit = limit)
+        } catch (error: SecurityException) {
+            PhotoPage(emptyList(), false)
+        }
+
+    private suspend fun loadVideoPageSafely(offset: Int, limit: Int): PhotoPage =
+        try {
+            repository.loadVideos(offset = offset, limit = limit)
+        } catch (error: SecurityException) {
+            PhotoPage(emptyList(), false)
+        }
 
     fun openExternalPhoto(uri: Uri, mode: ExternalOpenMode) {
         viewModelScope.launch {
@@ -142,6 +250,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setImagePermission(granted: Boolean) {
         _hasImagePermission.value = granted
+    }
+
+    fun setVideoPermission(granted: Boolean) {
+        _hasVideoPermission.value = granted
+    }
+
+    fun setFullVideoPermission(granted: Boolean) {
+        _hasFullVideoPermission.value = granted
     }
 
     fun setWritePermission(granted: Boolean) {

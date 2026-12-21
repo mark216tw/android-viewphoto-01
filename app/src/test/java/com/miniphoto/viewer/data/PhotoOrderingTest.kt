@@ -25,4 +25,11 @@ class PhotoOrderingTest {
     fun `newer id breaks equal date tie`() {
         assertTrue(comparePhotoOrder(2_000L, 5L, 2_000L, 4L) < 0)
     }
+
+    @Test
+    fun `video item id stays negative and distinct from image ids`() {
+        assertEquals(-1L, videoItemId(0L))
+        assertEquals(-42L, videoItemId(41L))
+        assertTrue(videoItemId(100L) < 0L)
+    }
 }

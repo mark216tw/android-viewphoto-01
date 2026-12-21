@@ -30,6 +30,15 @@ internal fun effectiveDateMillis(dateTakenMillis: Long, dateAddedSeconds: Long):
 internal fun comparePhotoOrder(firstDate: Long, firstId: Long, secondDate: Long, secondId: Long): Int =
     if (firstDate != secondDate) secondDate.compareTo(firstDate) else secondId.compareTo(firstId)
 
+internal fun videoItemId(rawMediaStoreId: Long): Long = -rawMediaStoreId - 1L
+
+internal fun mergeMediaByDate(photos: List<Photo>, videos: List<Photo>): List<Photo> =
+    (photos + videos)
+        .distinctBy { it.uri }
+        .sortedWith { first, second ->
+            comparePhotoOrder(first.dateTakenMillis, first.id, second.dateTakenMillis, second.id)
+        }
+
 class PhotoRepository(private val context: Context) {
     private val resolver: ContentResolver = context.contentResolver
     private val photoCollection: Uri
@@ -37,6 +46,12 @@ class PhotoRepository(private val context: Context) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+    private val videoCollection: Uri
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         }
 
     suspend fun loadPhotos(offset: Int, limit: Int): PhotoPage = withContext(Dispatchers.IO) {
@@ -131,8 +146,255 @@ class PhotoRepository(private val context: Context) {
         return photos
     }
 
+    suspend fun loadVideos(offset: Int, limit: Int): PhotoPage = withContext(Dispatchers.IO) {
+        val collection = videoCollection
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.BUCKET_ID,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.DURATION,
+        )
+        val videos = try {
+            val queryArgs = Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, VIDEO_SORT_ORDER)
+                putInt(ContentResolver.QUERY_ARG_LIMIT, limit + 1)
+                putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            }
+            queryVideos(
+                collection = collection,
+                projection = projection,
+                queryArgs = queryArgs,
+                sortOrder = null,
+                maxRows = limit + 1,
+            )
+        } catch (error: RuntimeException) {
+            if (error !is IllegalArgumentException && error !is SQLiteException && error !is UnsupportedOperationException) {
+                throw error
+            }
+            queryVideos(
+                collection = collection,
+                projection = projection,
+                queryArgs = null,
+                sortOrder = MediaStore.Video.Media._ID + " DESC",
+                maxRows = null,
+            ).sortedWith { first, second ->
+                comparePhotoOrder(first.dateTakenMillis, first.id, second.dateTakenMillis, second.id)
+            }.drop(offset).take(limit + 1)
+        }
+        PhotoPage(photos = videos.take(limit), hasMore = videos.size > limit)
+    }
+
+    private fun queryVideos(
+        collection: Uri,
+        projection: Array<String>,
+        queryArgs: Bundle?,
+        sortOrder: String?,
+        maxRows: Int?,
+    ): List<Photo> {
+        val cursor = if (queryArgs != null) {
+            resolver.query(collection, projection, queryArgs, null)
+        } else {
+            resolver.query(collection, projection, null, null, sortOrder)
+        } ?: error("無法查詢影片")
+        val videos = mutableListOf<Photo>()
+        cursor.use {
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+            val widthIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
+            val heightIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
+            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+            val takenIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
+            val addedIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+            val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_ID)
+            val bucketIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+            val durationIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+
+            while (cursor.moveToNext() && (maxRows == null || videos.size < maxRows)) {
+                val rawId = cursor.getLong(idIndex)
+                val bucketName = cursor.getString(bucketIndex)
+                videos += Photo(
+                    id = videoItemId(rawId),
+                    uri = ContentUris.withAppendedId(collection, rawId),
+                    name = cursor.getString(nameIndex) ?: "未命名影片",
+                    width = cursor.getInt(widthIndex),
+                    height = cursor.getInt(heightIndex),
+                    size = cursor.getLong(sizeIndex),
+                    dateTakenMillis = effectiveDateMillis(
+                        cursor.getLong(takenIndex),
+                        cursor.getLong(addedIndex),
+                    ),
+                    bucketId = cursor.getString(bucketIdIndex) ?: bucketName ?: "other",
+                    bucketName = bucketName ?: "其他",
+                    mimeType = cursor.getString(mimeIndex) ?: "video/mp4",
+                    isVideo = true,
+                    durationMillis = cursor.getLong(durationIndex).coerceAtLeast(0L),
+                )
+            }
+        }
+        return videos
+    }
+
+    suspend fun loadFolderMedia(
+        bucketId: String,
+        includeImages: Boolean,
+        includeVideos: Boolean,
+    ): List<Photo> = withContext(Dispatchers.IO) {
+        val images = if (includeImages) loadImagesInBucket(bucketId) else emptyList()
+        val videos = if (includeVideos) loadVideosInBucket(bucketId) else emptyList()
+        mergeMediaByDate(images, videos)
+    }
+
+    private fun loadImagesInBucket(bucketId: String): List<Photo> {
+        val collection = photoCollection
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.WIDTH,
+            MediaStore.Images.Media.HEIGHT,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.MIME_TYPE,
+        )
+        return queryPhotosWithSelection(
+            collection = collection,
+            projection = projection,
+            selection = "${MediaStore.Images.Media.BUCKET_ID} = ?",
+            selectionArgs = arrayOf(bucketId),
+            sortOrder = "${MediaStore.Images.Media._ID} DESC",
+        )
+    }
+
+    private fun loadVideosInBucket(bucketId: String): List<Photo> {
+        val collection = videoCollection
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.BUCKET_ID,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.DURATION,
+        )
+        return queryVideosWithSelection(
+            collection = collection,
+            projection = projection,
+            selection = "${MediaStore.Video.Media.BUCKET_ID} = ?",
+            selectionArgs = arrayOf(bucketId),
+            sortOrder = "${MediaStore.Video.Media._ID} DESC",
+        )
+    }
+
+    private fun queryPhotosWithSelection(
+        collection: Uri,
+        projection: Array<String>,
+        selection: String,
+        selectionArgs: Array<String>,
+        sortOrder: String,
+    ): List<Photo> {
+        val cursor = resolver.query(collection, projection, selection, selectionArgs, sortOrder)
+            ?: return emptyList()
+        val photos = mutableListOf<Photo>()
+        cursor.use {
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+            val widthIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
+            val heightIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
+            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+            val takenIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+            val addedIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
+            val bucketIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idIndex)
+                val bucketName = cursor.getString(bucketIndex)
+                photos += Photo(
+                    id = id,
+                    uri = ContentUris.withAppendedId(collection, id),
+                    name = cursor.getString(nameIndex) ?: "未命名圖片",
+                    width = cursor.getInt(widthIndex),
+                    height = cursor.getInt(heightIndex),
+                    size = cursor.getLong(sizeIndex),
+                    dateTakenMillis = effectiveDateMillis(
+                        cursor.getLong(takenIndex),
+                        cursor.getLong(addedIndex),
+                    ),
+                    bucketId = cursor.getString(bucketIdIndex) ?: bucketName ?: "other",
+                    bucketName = bucketName ?: "其他",
+                    mimeType = cursor.getString(mimeIndex) ?: "image/jpeg",
+                )
+            }
+        }
+        return photos
+    }
+
+    private fun queryVideosWithSelection(
+        collection: Uri,
+        projection: Array<String>,
+        selection: String,
+        selectionArgs: Array<String>,
+        sortOrder: String,
+    ): List<Photo> {
+        val cursor = resolver.query(collection, projection, selection, selectionArgs, sortOrder)
+            ?: return emptyList()
+        val videos = mutableListOf<Photo>()
+        cursor.use {
+            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+            val widthIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
+            val heightIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
+            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+            val takenIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_TAKEN)
+            val addedIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+            val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_ID)
+            val bucketIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+            val durationIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+
+            while (cursor.moveToNext()) {
+                val rawId = cursor.getLong(idIndex)
+                val bucketName = cursor.getString(bucketIndex)
+                videos += Photo(
+                    id = videoItemId(rawId),
+                    uri = ContentUris.withAppendedId(collection, rawId),
+                    name = cursor.getString(nameIndex) ?: "未命名影片",
+                    width = cursor.getInt(widthIndex),
+                    height = cursor.getInt(heightIndex),
+                    size = cursor.getLong(sizeIndex),
+                    dateTakenMillis = effectiveDateMillis(
+                        cursor.getLong(takenIndex),
+                        cursor.getLong(addedIndex),
+                    ),
+                    bucketId = cursor.getString(bucketIdIndex) ?: bucketName ?: "other",
+                    bucketName = bucketName ?: "其他",
+                    mimeType = cursor.getString(mimeIndex) ?: "video/mp4",
+                    isVideo = true,
+                    durationMillis = cursor.getLong(durationIndex).coerceAtLeast(0L),
+                )
+            }
+        }
+        return videos
+    }
+
     fun registerPhotoObserver(observer: ContentObserver) {
         resolver.registerContentObserver(photoCollection, true, observer)
+        resolver.registerContentObserver(videoCollection, true, observer)
     }
 
     fun unregisterPhotoObserver(observer: ContentObserver) {
@@ -231,6 +493,9 @@ class PhotoRepository(private val context: Context) {
         const val PHOTO_SORT_ORDER = "CASE WHEN ${MediaStore.Images.Media.DATE_TAKEN} IS NOT NULL " +
             "AND ${MediaStore.Images.Media.DATE_TAKEN} > 0 THEN ${MediaStore.Images.Media.DATE_TAKEN} " +
             "ELSE ${MediaStore.Images.Media.DATE_ADDED} * 1000 END DESC, ${MediaStore.Images.Media._ID} DESC"
+        const val VIDEO_SORT_ORDER = "CASE WHEN ${MediaStore.Video.Media.DATE_TAKEN} IS NOT NULL " +
+            "AND ${MediaStore.Video.Media.DATE_TAKEN} > 0 THEN ${MediaStore.Video.Media.DATE_TAKEN} " +
+            "ELSE ${MediaStore.Video.Media.DATE_ADDED} * 1000 END DESC, ${MediaStore.Video.Media._ID} DESC"
         const val SHARE_CACHE_MAX_AGE_MILLIS = 24 * 60 * 60 * 1_000L
     }
 }

@@ -35,4 +35,22 @@
     <string name="picker_empty_message">拍攝或下載圖片後，會顯示在這裡。</string>
     <string name="picker_refresh">重新整理</string>
     <string name="picker_selected">目前已選擇</string>
+
+    <string name="media_filter_all">全部</string>
+    <string name="media_filter_photos">相片</string>
+    <string name="media_filter_videos">影片</string>
+    <string name="video_badge_play">影片</string>
+    <string name="video_play_button">播放影片</string>
+    <string name="video_info_title">影片資訊</string>
+    <string name="video_info_duration">片長</string>
+    <string name="video_play_error">無法在內建播放器播放此影片</string>
+    <string name="video_play_retry">重試</string>
+    <string name="video_open_external">外部播放</string>
+    <string name="video_no_external_app">找不到可播放此影片的應用程式</string>
+    <string name="video_empty_title">此篩選下沒有影片</string>
+    <string name="video_empty_message">在這個資料夾沒有找到影片，可以切換為全部或允許影片權限。</string>
+    <string name="video_permission_action">允許影片存取</string>
+    <string name="video_permission_banner">尚未完整允許存取影片，部分或全部影片可能無法顯示。</string>
+    <string name="photo_empty_filtered_title">此篩選下沒有相片</string>
+    <string name="photo_empty_filtered_message">在這個資料夾沒有找到相片。</string>
 </resources>
