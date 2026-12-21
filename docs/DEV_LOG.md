@@ -4,6 +4,147 @@
 
 ---
 
+## 2026-12-21 - v1.5.10（versionCode 27）
+
+### 目標
+播放中的影片於控制列保留轉向按鈕、修正橫向螢幕控制列偏右問題，並加大置中播放控制按鈕間距。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - `VideoPlayerPage` 新增 `onToggleOrientation` 回呼，並在 `VideoPlaybackControlBar` 加入 `ScreenRotation` 轉向按鈕（點擊時同步重設控制列自動隱藏計時）。
+  - 底部控制列水平安全區改為取左右 `WindowInsets.safeDrawing` 的最大值對稱套用，並將 `navigationBarsPadding()` 改為僅套用底部 inset，確保橫向螢幕有瀏海或導覽列時控制列仍置中。
+  - 置中倒退／播放或暫停／快進三個按鈕間距由 `24.dp` 調整為 `40.dp`。
+- `ui/GalleryApp.kt`：將 `toggleViewerOrientation` 傳入 `VideoPlayerPage`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 27`、`versionName 1.5.10`。
+
+### 問題與解法
+- 橫向螢幕時若瀏海位於左側，`WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)` 與 `navigationBarsPadding()` 會產生不對稱的左右留白，使控制列視覺偏右；改為對稱水平 inset（`maxOf(left, right)`）與僅底部導覽列留白即可置中且不遮擋瀏海。
+
+### 待辦／已知限制
+- 尚未在實機橫向螢幕確認控制列寬度與各圖示間距。
+
+## 2026-12-21 - v1.5.9（versionCode 26）
+
+### 目標
+影片播放中隱藏檢視器頂部工具列與底部操作列，僅保留影片自身的播放控制列。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 新增 `onPlayingChange: (Boolean) -> Unit` 回呼，於目前頁面處於 `PREPARING` 或 `PLAYING` 狀態時回報播放中。
+  - 播放中／準備中底部播放控制列改用 `navigationBarsPadding()` 貼齊底部安全區，不再保留隱藏後底部操作列的空白高度。
+- `ui/GalleryApp.kt`：
+  - `PhotoViewer` 記錄 `playingVideoId` 並計算 `showViewerBars = controlsVisible && !(currentPhoto.isVideo && playingVideoId == currentPhoto.id)`。
+  - 頂部 `TopAppBar`、底部操作列與系統列控制狀態改依 `showViewerBars` 顯示／隱藏；暫停、播放結束或切換至相片時自動恢復顯示。
+- `app/build.gradle.kts`：版本更新為 `versionCode 26`、`versionName 1.5.9`。
+
+### 問題與解法
+- 若只用單一 `Boolean` 記錄播放狀態，切換頁面時前頁的 `onPlayingChange(false)` 可能覆蓋新頁狀態；改以 `playingVideoId` 僅清除自身 ID 避免競態。
+
+### 待辦／已知限制
+- 尚未在實機驗證播放中切換控制列與暫停恢復上下列的過場手感。
+
+## 2026-12-21 - v1.5.8（versionCode 25）
+
+### 目標
+修正影片播放中隱藏控制列後，再次點擊畫面無法重新顯示控制列的問題。
+
+### 變更
+- `ui/VideoMedia.kt`：以 `rememberUpdatedState` 讀取最新的 `controlsVisible`、`playbackState`、`onControlsVisibilityChange` 與 `seekBy`，避免 `pointerInput(video.id)` 閉包捕獲舊的狀態值。
+- `app/build.gradle.kts`：版本更新為 `versionCode 25`、`versionName 1.5.8`。
+
+### 問題與解法
+- `pointerInput(video.id)` 只以 `video.id` 為 key，單點隱藏控制列後再次點擊時，閉包內的 `controlsVisible` 仍為初始的 `true`，導致 `!controlsVisible` 永遠算出 `false`。改用 `rememberUpdatedState` 後即可即時讀取最新狀態，且不會中斷雙擊偵測。
+
+### 待辦／已知限制
+- 無。
+
+## 2026-12-21 - v1.5.7（versionCode 24）
+
+### 目標
+優化影片播放前、播放中、暫停中、播放後的操作介面，並提高照片與影片檢視頁上下兩列透明度。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 改以 `PlaybackState`（`IDLE` / `PREPARING` / `PLAYING` / `PAUSED` / `COMPLETED` / `ERROR`）明確管理四種播放狀態與載入／錯誤畫面。
+  - 播放前：置中播放鈕加入片長膠囊標籤；進入準備中時保留縮圖與轉圈指示，避免黑屏閃爍。
+  - 播放中／暫停中：新增置中圓形控制列（倒退 10 秒／播放或暫停／快進 10 秒），底部控制列加入靜音切換並調降底色不透明度（`0.72f` → `0.45f`）。
+  - 播放後：保留最後一格畫面與滿格進度條，並顯示置中與底部「重播」按鈕，可直接從頭重播或拖曳進度條回到任意位置。
+  - 播放控制列改用 `AnimatedVisibility` 淡入淡出。
+- `ui/GalleryApp.kt`：`PhotoViewer` 上下兩列背景透明度提高（頂部 `0.72f` → `0.32f`、底部 `0.76f` → `0.34f`），並加上 `AnimatedVisibility` 淡入淡出。
+- `res/values/strings.xml`：新增 `video_replay_button`、`video_mute_button`、`video_unmute_button`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 24`、`versionName 1.5.7`。
+
+### 問題與解法
+- 原本播放完成後會重置 `playing = false` 並跳回起始縮圖，沒有明確重播入口；改以 `COMPLETED` 狀態保留 `VideoView` 與最後畫面，重播無需重新準備。
+
+### 待辦／已知限制
+- 尚未在實機驗證各裝置解碼器對播放完畢後 `seekTo(0); start()` 的行為。
+
+## 2026-12-21 - v1.5.6（versionCode 23）
+
+### 目標
+影片播放時保留單點顯示控制列後 3 秒自動隱藏，並新增雙擊畫面左／右側倒退／快進 10 秒。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 新增 `AUTO_HIDE_CONTROLS_DELAY_MS`（3000ms）自動隱藏計時：僅在播放中且未拖曳進度條時倒數，操作播放／暫停、拖曳進度條或雙擊快進／倒退會重設計時。
+  - 播放中改以 `pointerInput` + `detectTapGestures` 處理單點切換控制列、雙擊左半倒退 10 秒／右半快進 10 秒，並顯示 700ms 的 `Replay10` / `Forward10` 圓形提示。
+- `ui/GalleryApp.kt`：`VideoPlayerPage` 改接 `onControlsVisibilityChange` 以支援自動隱藏。
+- `res/values/strings.xml`：新增 `video_seek_forward_10`、`video_seek_backward_10`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 23`、`versionName 1.5.6`。
+
+### 問題與解法
+- 無。
+
+### 待辦／已知限制
+- 尚未在實機驗證雙擊判定與單點延遲手感。
+
+## 2026-12-21 - v1.5.5（versionCode 22）
+
+### 目標
+修正瀏覽影片時，下方影片控制列偏右並超出螢幕右側的問題。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 移除系統 `android.widget.MediaController`（浮動視窗定位在 edge-to-edge、`HorizontalPager` 與顯示瀏海設定下會偏移超出畫面）。
+  - 改以內建 Compose `VideoPlaybackControlBar` 顯示播放／暫停按鈕、目前時間、可拖曳進度條（Material 3 `Slider`）與總片長，並避開橫向瀏海／安全區（`WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)`）。
+  - 播放中點擊畫面可直接切換控制列顯示狀態，不再被浮動視窗攔截。
+- `ui/GalleryApp.kt`：以 `onSizeChanged` 量測檢視器底部操作列高度並傳入 `VideoPlayerPage`，讓影片播放控制列緊貼操作列上方不重疊。
+- `res/values/strings.xml`：新增 `video_pause_button` 與 `video_seek_bar`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 22`、`versionName 1.5.5`。
+
+### 問題與解法
+- `MediaController` 使用獨立的 `WindowManager` 浮動視窗，依 `mAnchor.getLocationOnScreen()` 計算位置與寬度，在 `HorizontalPager` + `enableEdgeToEdge()` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` 組合下會向右偏移並裁切。改為 Compose 版面內控制列後完全受外層 `Box` 約束，不再偏移或溢出。
+
+### 待辦／已知限制
+- 尚未在實機驗證直向／橫向與不同瀏海機型。
+
+## 2026-12-21 - v1.5.4（versionCode 21）
+
+### 目標
+改善照片與影片檢視體驗：轉向時保持檢視畫面、全螢幕顯示、系統列與導覽列黑色底色，以及手動轉向功能。
+
+### 變更
+- `AndroidManifest.xml`：為 `MainActivity` 加入 `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"`，轉向時不重建 Activity，避免影片中斷與跳回清單。
+- `MainActivity.kt`：
+  - 啟用 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`（API 28+）。
+  - 依 `photoViewerVisible` 動態設定 `enableEdgeToEdge`（`SystemBarStyle.dark(Color.BLACK)`），並同步設定 `statusBarColor` / `navigationBarColor` 為黑色與停用導覽列對比遮罩。
+  - 進入檢視頁即隱藏系統列與導覽列（全螢幕，`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`）；離開檢視頁恢復顯示並重設 `requestedOrientation` 為 `SCREEN_ORIENTATION_UNSPECIFIED`。
+  - 新增 `toggleViewerOrientation()`，在直向／橫向間手動切換（`SENSOR_LANDSCAPE` / `SENSOR_PORTRAIT`）。
+- `ui/GalleryApp.kt`：
+  - 以 `rememberSaveable` 保存畫面狀態（`gallerySection`、`selectedBucketId`、`mediaFilter`、檢視器目前項目 ID、`controlsVisible`、`showInfo`），即使系統重建 Activity 仍可停留在正在瀏覽的項目。
+  - `PhotoViewer` 改為 `Box` 全螢幕覆蓋控制列，`HorizontalPager` 不再套用 `Scaffold` 內距，切換控制列時畫面不再跳動。
+  - 檢視器頂部工具列新增「旋轉螢幕」按鈕（`Icons.Rounded.ScreenRotation`）。
+- `res/values/strings.xml`：新增 `viewer_rotate_screen`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 21`、`versionName 1.5.4`。
+
+### 問題與解法
+- 原本 `GalleryApp` 的 `screen` 狀態僅使用 `remember`，且 `MainActivity` 未處理 `configChanges`，旋轉裝置後 Activity 重建導致畫面跳回清單。
+- 原本僅在隱藏控制列時才隱藏系統列，且未將系統列與導覽列背景設為黑色；現於進入檢視頁立即進入全螢幕並設定黑色系統列樣式。
+
+### 待辦／已知限制
+- 尚未在實機驗證各廠牌導覽列行為與橫向瀏海區顯示。
+
 ## 2026-12-21 - v1.5.3（versionCode 20）
 
 ### 目標

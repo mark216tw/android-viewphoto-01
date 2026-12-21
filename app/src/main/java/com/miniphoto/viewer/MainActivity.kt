@@ -3,13 +3,18 @@ package com.miniphoto.viewer
 import android.Manifest
 import android.app.RecoverableSecurityException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,6 +54,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         handleExternalIntent(intent)
         setContent {
             val displayMode by viewModel.displayMode.collectAsStateWithLifecycle()
@@ -59,24 +70,45 @@ class MainActivity : ComponentActivity() {
                 DisplayMode.DARK -> true
             }
             var photoViewerVisible by remember { mutableStateOf(false) }
-            var viewerControlsVisible by remember { mutableStateOf(true) }
             val view = LocalView.current
-            val immersiveViewer = photoViewerVisible && !viewerControlsVisible
             SideEffect {
+                val statusBarStyle = when {
+                    photoViewerVisible -> SystemBarStyle.dark(AndroidColor.BLACK)
+                    darkTheme -> SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    else -> SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                val navigationBarStyle = when {
+                    photoViewerVisible -> SystemBarStyle.dark(AndroidColor.BLACK)
+                    darkTheme -> SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    else -> SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = statusBarStyle,
+                    navigationBarStyle = navigationBarStyle,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = !photoViewerVisible
+                }
+                @Suppress("DEPRECATION")
+                if (photoViewerVisible) {
+                    window.statusBarColor = AndroidColor.BLACK
+                    window.navigationBarColor = AndroidColor.BLACK
+                }
                 WindowCompat.getInsetsController(window, view).apply {
                     val useLightIcons = !darkTheme && !photoViewerVisible
                     isAppearanceLightStatusBars = useLightIcons
                     isAppearanceLightNavigationBars = useLightIcons
                 }
             }
-            LaunchedEffect(immersiveViewer) {
+            LaunchedEffect(photoViewerVisible) {
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (immersiveViewer) {
+                if (photoViewerVisible) {
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
                     controller.show(WindowInsetsCompat.Type.systemBars())
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
             }
 
@@ -150,7 +182,8 @@ class MainActivity : ComponentActivity() {
                     displayMode = displayMode,
                     setDisplayMode = viewModel::setDisplayMode,
                     setPhotoViewerVisible = { photoViewerVisible = it },
-                    setPhotoViewerControlsVisible = { viewerControlsVisible = it },
+                    setPhotoViewerControlsVisible = {},
+                    toggleViewerOrientation = ::toggleViewerOrientation,
                     finishExternal = ::finishExternal,
                     externalEditSaved = ::finishExternalEdit,
                     writePermissionGranted = writePermissionGranted,
@@ -202,6 +235,15 @@ class MainActivity : ComponentActivity() {
     private fun finishExternal() {
         setResult(RESULT_CANCELED)
         finish()
+    }
+
+    private fun toggleViewerOrientation() {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (isLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
     }
 
     private fun finishExternalEdit(uri: Uri) {

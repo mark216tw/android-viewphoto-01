@@ -3,6 +3,7 @@ package com.miniphoto.viewer.ui
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -72,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,7 +82,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -207,21 +212,70 @@ fun GalleryApp(
     setDisplayMode: (DisplayMode) -> Unit,
     setPhotoViewerVisible: (Boolean) -> Unit,
     setPhotoViewerControlsVisible: (Boolean) -> Unit,
+    toggleViewerOrientation: () -> Unit,
     finishExternal: () -> Unit,
     externalEditSaved: (Uri) -> Unit,
     writePermissionGranted: Boolean,
     requestWritePermission: () -> Unit,
 ) {
-    var screen: Screen by remember { mutableStateOf(Screen.Gallery) }
-    var gallerySection by remember { mutableStateOf(GallerySection.PHOTOS) }
-    var selectedBucketId by remember { mutableStateOf<String?>(null) }
-    var mediaFilter by remember { mutableStateOf(MediaFilter.ALL) }
+    var savedScreenType by rememberSaveable { mutableStateOf("gallery") }
+    var savedViewerPhotoId by rememberSaveable { mutableStateOf(-1L) }
+    var savedViewerBucketId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedViewerMediaFilterName by rememberSaveable { mutableStateOf(MediaFilter.ALL.name) }
+    var screen: Screen by remember {
+        mutableStateOf(
+            when (savedScreenType) {
+                "settings" -> Screen.Settings
+                "viewer" -> if (savedViewerPhotoId >= 0L) {
+                    Screen.Viewer(
+                        initialPhotoId = savedViewerPhotoId,
+                        bucketId = savedViewerBucketId,
+                        mediaFilter = MediaFilter.entries.firstOrNull { it.name == savedViewerMediaFilterName }
+                            ?: MediaFilter.ALL,
+                    )
+                } else {
+                    Screen.Gallery
+                }
+                else -> Screen.Gallery
+            }
+        )
+    }
+    var gallerySection by rememberSaveable { mutableStateOf(GallerySection.PHOTOS) }
+    var selectedBucketId by rememberSaveable { mutableStateOf<String?>(null) }
+    var mediaFilter by rememberSaveable { mutableStateOf(MediaFilter.ALL) }
     val photoGridState = rememberLazyGridState()
     val folderGridState = rememberLazyGridState()
-    var viewerPosition by remember { mutableStateOf<ViewerPosition?>(null) }
+    var viewerPosition by remember {
+        mutableStateOf(
+            if (savedScreenType == "viewer" && savedViewerPhotoId >= 0L) {
+                ViewerPosition(savedViewerPhotoId, PhotoViewport())
+            } else {
+                null
+            }
+        )
+    }
     var pendingDeletion by remember { mutableStateOf<PendingPhotoDeletion?>(null) }
 
     LaunchedEffect(screen) {
+        when (val current = screen) {
+            Screen.Gallery -> savedScreenType = "gallery"
+            Screen.Settings -> savedScreenType = "settings"
+            is Screen.Viewer -> {
+                savedScreenType = "viewer"
+                savedViewerPhotoId = viewerPosition?.photoId ?: current.initialPhotoId
+                savedViewerBucketId = current.bucketId
+                savedViewerMediaFilterName = current.mediaFilter.name
+            }
+            is Screen.ExternalViewer -> savedScreenType = "gallery"
+            is Screen.Editor -> {
+                if (!current.directExternalEdit && !current.returnToExternal) {
+                    savedScreenType = "viewer"
+                    savedViewerPhotoId = current.photo.id
+                    savedViewerBucketId = current.bucketId
+                    savedViewerMediaFilterName = current.mediaFilter.name
+                }
+            }
+        }
         val viewer = screen is Screen.Viewer || screen is Screen.ExternalViewer
         setPhotoViewerVisible(viewer)
         if (!viewer) setPhotoViewerControlsVisible(true)
@@ -344,9 +398,11 @@ fun GalleryApp(
                     close = { screen = Screen.Gallery },
                     onPageChanged = { photo, viewport ->
                         viewerPosition = ViewerPosition(photo.id, viewport)
+                        savedViewerPhotoId = photo.id
                         if (photo.id != pendingDeletion?.deletedPhotoId) pendingDeletion = null
                     },
                     setControlsVisible = setPhotoViewerControlsVisible,
+                    toggleOrientation = toggleViewerOrientation,
                     share = share,
                     delete = { photo ->
                         val index = viewerPhotos.indexOfFirst { it.id == photo.id }
@@ -381,6 +437,7 @@ fun GalleryApp(
                 },
                 onPageChanged = { _, _ -> },
                 setControlsVisible = setPhotoViewerControlsVisible,
+                toggleOrientation = toggleViewerOrientation,
                 share = share,
                 delete = null,
                 initialViewport = target.viewport,
@@ -1011,6 +1068,7 @@ private fun PhotoViewer(
     close: () -> Unit,
     onPageChanged: (Photo, PhotoViewport) -> Unit,
     setControlsVisible: (Boolean) -> Unit,
+    toggleOrientation: () -> Unit,
     share: (Uri) -> Unit,
     delete: ((Photo) -> Unit)?,
     initialViewport: PhotoViewport,
@@ -1027,20 +1085,32 @@ private fun PhotoViewer(
                 !hasMore -> close()
             }
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (loadError == null) CircularProgressIndicator() else Text("無法載入圖片")
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loadError == null) {
+                CircularProgressIndicator(color = Color.White)
+            } else {
+                Text("無法載入圖片", color = Color.White)
+            }
         }
         return
     }
     val pagerState = rememberPagerState(initialPage = initialIndex) { photos.size }
-    var showInfo by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    var showInfo by rememberSaveable { mutableStateOf(false) }
+    var controlsVisible by rememberSaveable { mutableStateOf(true) }
+    var playingVideoId by remember { mutableStateOf<Long?>(null) }
+    var bottomBarHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     val viewports = remember { mutableStateMapOf<Long, PhotoViewport>() }
-    LaunchedEffect(controlsVisible) {
-        setControlsVisible(controlsVisible)
-    }
     val currentPage = pagerState.currentPage.coerceIn(0, photos.lastIndex)
     val currentPhoto = photos[currentPage]
+    val isCurrentVideoPlaying = currentPhoto.isVideo && playingVideoId == currentPhoto.id
+    val showViewerBars = controlsVisible && !isCurrentVideoPlaying
+    LaunchedEffect(showViewerBars) {
+        setControlsVisible(showViewerBars)
+    }
     val context = LocalContext.current
 
     LaunchedEffect(pagerState, photos, initialIndex) {
@@ -1069,68 +1139,31 @@ private fun PhotoViewer(
             }
     }
 
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
-            if (controlsVisible) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            "${currentPage + 1} / ${photos.size}",
-                            color = Color.White,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = close) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showInfo = true }) {
-                            Icon(Icons.Rounded.Info, "圖片資訊", tint = Color.White)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = .72f)),
-                )
-            }
-        },
-        bottomBar = {
-            if (controlsVisible) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = .76f))
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                ) {
-                    ViewerAction(Icons.Rounded.Share, "分享") { share(currentPhoto.uri) }
-                    if (currentPhoto.isVideo) {
-                        ViewerAction(Icons.Rounded.OpenInNew, stringResource(R.string.video_open_external)) {
-                            openVideoExternally(context, currentPhoto)
-                        }
-                    } else {
-                        ViewerAction(Icons.Rounded.Edit, "編輯") {
-                            edit(currentPhoto, viewports[currentPhoto.id] ?: PhotoViewport())
-                        }
-                    }
-                    delete?.let { deletePhoto ->
-                        ViewerAction(Icons.Rounded.Delete, "刪除") { deletePhoto(currentPhoto) }
-                    }
-                }
-            }
-        },
-    ) { padding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) { page ->
             val photo = photos[page]
             if (photo.isVideo) {
                 VideoPlayerPage(
                     video = photo,
                     isActivePage = pagerState.currentPage == page,
-                    onTap = { controlsVisible = !controlsVisible },
+                    controlsVisible = controlsVisible,
+                    bottomBarHeight = bottomBarHeight,
+                    onControlsVisibilityChange = { controlsVisible = it },
+                    onPlayingChange = { isPlaying ->
+                        if (isPlaying) {
+                            playingVideoId = photo.id
+                        } else if (playingVideoId == photo.id) {
+                            playingVideoId = null
+                        }
+                    },
+                    onToggleOrientation = toggleOrientation,
                 )
             } else {
                 ZoomablePhoto(
@@ -1139,6 +1172,74 @@ private fun PhotoViewer(
                     onViewportChange = { viewports[photo.id] = it },
                     onTap = { controlsVisible = !controlsVisible },
                 )
+            }
+        }
+        AnimatedVisibility(
+            visible = showViewerBars,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            TopAppBar(
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.32f)),
+                title = {
+                    Text(
+                        "${currentPage + 1} / ${photos.size}",
+                        color = Color.White,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = close) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = toggleOrientation) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotation,
+                            contentDescription = stringResource(R.string.viewer_rotate_screen),
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(Icons.Rounded.Info, "圖片資訊", tint = Color.White)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
+        }
+        AnimatedVisibility(
+            visible = showViewerBars,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        bottomBarHeight = with(density) { size.height.toDp() }
+                    }
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                ViewerAction(Icons.Rounded.Share, "分享") { share(currentPhoto.uri) }
+                if (currentPhoto.isVideo) {
+                    ViewerAction(Icons.Rounded.OpenInNew, stringResource(R.string.video_open_external)) {
+                        openVideoExternally(context, currentPhoto)
+                    }
+                } else {
+                    ViewerAction(Icons.Rounded.Edit, "編輯") {
+                        edit(currentPhoto, viewports[currentPhoto.id] ?: PhotoViewport())
+                    }
+                }
+                delete?.let { deletePhoto ->
+                    ViewerAction(Icons.Rounded.Delete, "刪除") { deletePhoto(currentPhoto) }
+                }
             }
         }
     }

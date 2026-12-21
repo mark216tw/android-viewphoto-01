@@ -12,8 +12,8 @@ android {
         applicationId = "com.miniphoto.viewer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.5.3"
+        versionCode = 27
+        versionName = "1.5.10"
     }
 
     buildTypes {
