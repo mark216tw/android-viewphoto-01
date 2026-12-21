@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-12-21 - v1.5.3（versionCode 20）
+
+### 目標
+將影片檢視頁的背景調整為與照片檢視頁相同的黑色背景。
+
+### 變更
+- `ui/VideoMedia.kt`：
+  - 為 `VideoThumbnail` 新增 `backgroundColor`（預設 `MaterialTheme.colorScheme.surfaceVariant`）與 `placeholderTint`（預設 `MaterialTheme.colorScheme.onSurfaceVariant`）參數，保留網格與資料夾縮圖原有樣式。
+  - 在 `VideoPlayerPage` 呼叫 `VideoThumbnail` 時傳入 `backgroundColor = Color.Black` 與 `placeholderTint = Color.White`，與照片檢視器背景一致。
+- `app/build.gradle.kts`：版本更新為 `versionCode 20`、`versionName 1.5.3`。
+
+### 問題與解法
+- `VideoThumbnail` 原本固定使用 `MaterialTheme.colorScheme.surfaceVariant`（淺色主題下為偏白的 `0xFFF1E8DF`），在全螢幕影片檢視頁以 `ContentScale.Fit` 顯示時，周圍留白會呈現白色，與照片檢視頁的黑色背景不一致。
+
+### 待辦／已知限制
+- 無。
+
 ## 2026-12-21 - v1.5.2（versionCode 19）
 
 ### 目標

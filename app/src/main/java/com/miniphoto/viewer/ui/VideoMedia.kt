@@ -119,13 +119,15 @@ internal fun VideoThumbnail(
     contentScale: ContentScale = ContentScale.Crop,
     requestWidth: Int = 360,
     requestHeight: Int = 360,
+    backgroundColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    placeholderTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(initialValue = null, uri, requestWidth, requestHeight) {
         value = loadVideoThumbnail(context, uri, requestWidth, requestHeight)
     }
     Box(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier.background(backgroundColor),
         contentAlignment = Alignment.Center,
     ) {
         val loaded = bitmap
@@ -140,7 +142,7 @@ internal fun VideoThumbnail(
             Icon(
                 imageVector = Icons.Rounded.Videocam,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = placeholderTint,
                 modifier = Modifier.size(32.dp),
             )
         }
@@ -273,6 +275,8 @@ internal fun VideoPlayerPage(
                     contentScale = ContentScale.Fit,
                     requestWidth = 1080,
                     requestHeight = 1080,
+                    backgroundColor = Color.Black,
+                    placeholderTint = Color.White,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
