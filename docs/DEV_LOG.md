@@ -4,6 +4,27 @@
 
 ---
 
+## 2026-12-24 - v1.5.11（versionCode 28）
+
+### 目標
+播放影片時顯示上方資訊列、移除下方播放控制列的轉向按鈕，並修正從靜止開始播放時的閃爍問題。
+
+### 變更
+- `ui/GalleryApp.kt`：
+  - `PhotoViewer` 拆分 `showTopViewerBar = controlsVisible` 與 `showBottomViewerBar = controlsVisible && !isCurrentVideoPlaying`；播放影片時上方 `TopAppBar` 隨控制列顯示／自動隱藏，僅隱藏下方分享／外部開啟／編輯／刪除操作列。
+  - 移除傳入 `VideoPlayerPage` 的 `onToggleOrientation`。
+- `ui/VideoMedia.kt`：
+  - 移除 `VideoPlaybackControlBar` 與 `VideoPlayerPage` 的轉向按鈕及 `onToggleOrientation` 回呼（統一使用上方資訊列的轉向按鈕）。
+  - `VideoThumbnail` 的 `produceState` 改以 `videoThumbnailCache` 同步作為初始值，避免重組時閃現佔位圖。
+  - 將 `VideoThumbnail` 固定於同一組合樹位置，並新增 `isFirstFrameRendered` 狀態監聽 `MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START`（附 500ms 逾時保險），於首格實際繪製完成後才移除縮圖遮罩。
+- `app/build.gradle.kts`：版本更新為 `versionCode 28`、`versionName 1.5.11`。
+
+### 問題與解法
+- 從 `IDLE` 進入 `PREPARING` → `PLAYING` 原本會重建兩個不同分支的 `VideoThumbnail`，且在 `onPrepared` 立刻移除縮圖（此時 `SurfaceView` 尚未繪出首格），造成佔位圖與黑畫面閃爍；改為同步讀取快取、共用同一縮圖節點並等待首格繪製完成即可消除。
+
+### 待辦／已知限制
+- 尚未在實機確認不同裝置解碼器的首格繪製時機與上方資訊列顯示效果。
+
 ## 2026-12-21 - v1.5.10（versionCode 27）
 
 ### 目標

@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -159,8 +158,12 @@ internal fun VideoThumbnail(
     placeholderTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri, requestWidth, requestHeight) {
-        value = loadVideoThumbnail(context, uri, requestWidth, requestHeight)
+    val cacheKey = "${uri}_${requestWidth}x$requestHeight"
+    val cachedBitmap = remember(cacheKey) { videoThumbnailCache.get(cacheKey) }
+    val bitmap by produceState(initialValue = cachedBitmap, uri, requestWidth, requestHeight) {
+        if (value == null) {
+            value = loadVideoThumbnail(context, uri, requestWidth, requestHeight)
+        }
     }
     Box(
         modifier = modifier.background(backgroundColor),
@@ -206,7 +209,6 @@ internal fun VideoPlayerPage(
     bottomBarHeight: Dp = 0.dp,
     onControlsVisibilityChange: (Boolean) -> Unit,
     onPlayingChange: (Boolean) -> Unit = {},
-    onToggleOrientation: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -230,6 +232,7 @@ internal fun VideoPlayerPage(
     var controlInteractionTick by remember(video.id) { mutableIntStateOf(0) }
     var seekFeedbackSeconds by remember(video.id) { mutableStateOf<Int?>(null) }
     var seekFeedbackTick by remember(video.id) { mutableIntStateOf(0) }
+    var isFirstFrameRendered by remember(video.id) { mutableStateOf(false) }
 
     val hasActiveVideo = playbackState != PlaybackState.IDLE && playbackState != PlaybackState.ERROR
     val isPlayingOrPreparing = playbackState == PlaybackState.PLAYING || playbackState == PlaybackState.PREPARING
@@ -258,6 +261,7 @@ internal fun VideoPlayerPage(
 
     fun startFromIdle() {
         positionMs = 0L
+        isFirstFrameRendered = false
         playbackState = PlaybackState.PREPARING
         controlInteractionTick++
     }
@@ -294,14 +298,23 @@ internal fun VideoPlayerPage(
     DisposableEffect(isActivePage) {
         if (!isActivePage) {
             playbackState = PlaybackState.IDLE
+            isFirstFrameRendered = false
             seekFeedbackSeconds = null
             mediaPlayerRef = null
         }
         onDispose {
             playbackState = PlaybackState.IDLE
+            isFirstFrameRendered = false
             seekFeedbackSeconds = null
             videoViewRef = null
             mediaPlayerRef = null
+        }
+    }
+
+    LaunchedEffect(playbackState, isFirstFrameRendered) {
+        if (playbackState == PlaybackState.PLAYING && !isFirstFrameRendered) {
+            delay(500L)
+            isFirstFrameRendered = true
         }
     }
 
@@ -385,29 +398,28 @@ internal fun VideoPlayerPage(
             .then(gestureModifier),
         contentAlignment = Alignment.Center,
     ) {
-        when {
-            playbackState == PlaybackState.ERROR -> {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = stringResource(R.string.video_play_error),
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(onClick = { startFromIdle() }) {
-                            Text(stringResource(R.string.video_play_retry), color = Color.White)
-                        }
-                        Button(onClick = { openVideoExternally(context, video) }) {
-                            Text(stringResource(R.string.video_open_external))
-                        }
+        if (playbackState == PlaybackState.ERROR) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.video_play_error),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { startFromIdle() }) {
+                        Text(stringResource(R.string.video_play_retry), color = Color.White)
+                    }
+                    Button(onClick = { openVideoExternally(context, video) }) {
+                        Text(stringResource(R.string.video_open_external))
                     }
                 }
             }
-            hasActiveVideo && isActivePage -> {
+        } else {
+            if (hasActiveVideo && isActivePage) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
@@ -427,6 +439,14 @@ internal fun VideoPlayerPage(
                             setOnPreparedListener { mediaPlayer ->
                                 mediaPlayerRef = mediaPlayer
                                 mediaPlayer.isLooping = false
+                                mediaPlayer.setOnInfoListener { _, what, _ ->
+                                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                                        isFirstFrameRendered = true
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
                                 applyVolume(mediaPlayer, isMuted)
                                 val dur = mediaPlayer.duration.toLong()
                                 if (dur > 0L) durationMs = dur
@@ -447,6 +467,7 @@ internal fun VideoPlayerPage(
                             }
                             setOnErrorListener { _, _, _ ->
                                 mediaPlayerRef = null
+                                isFirstFrameRendered = false
                                 playbackState = PlaybackState.ERROR
                                 true
                             }
@@ -466,6 +487,7 @@ internal fun VideoPlayerPage(
                         if (videoView.tag != video.uri) {
                             videoView.tag = video.uri
                             mediaPlayerRef = null
+                            isFirstFrameRendered = false
                             positionMs = 0L
                             durationMs = video.durationMillis.coerceAtLeast(0L)
                             playbackState = PlaybackState.PREPARING
@@ -477,20 +499,26 @@ internal fun VideoPlayerPage(
                         (container.tag as? VideoView)?.stopPlayback()
                         videoViewRef = null
                         mediaPlayerRef = null
+                        isFirstFrameRendered = false
                     },
                 )
+            }
 
+            if (!hasActiveVideo || !isActivePage || !isFirstFrameRendered) {
+                VideoThumbnail(
+                    uri = video.uri,
+                    contentDescription = video.name,
+                    contentScale = ContentScale.Fit,
+                    requestWidth = 1080,
+                    requestHeight = 1080,
+                    backgroundColor = Color.Black,
+                    placeholderTint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (hasActiveVideo && isActivePage) {
                 if (playbackState == PlaybackState.PREPARING) {
-                    VideoThumbnail(
-                        uri = video.uri,
-                        contentDescription = video.name,
-                        contentScale = ContentScale.Fit,
-                        requestWidth = 1080,
-                        requestHeight = 1080,
-                        backgroundColor = Color.Black,
-                        placeholderTint = Color.White,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                     CircularProgressIndicator(color = Color.White)
                 }
 
@@ -616,10 +644,6 @@ internal fun VideoPlayerPage(
                             isMuted = !isMuted
                             controlInteractionTick++
                         },
-                        onToggleOrientation = {
-                            onToggleOrientation()
-                            controlInteractionTick++
-                        },
                         onSeekChange = { fraction ->
                             isSeeking = true
                             seekFraction = fraction.coerceIn(0f, 1f)
@@ -640,18 +664,7 @@ internal fun VideoPlayerPage(
                         },
                     )
                 }
-            }
-            else -> {
-                VideoThumbnail(
-                    uri = video.uri,
-                    contentDescription = video.name,
-                    contentScale = ContentScale.Fit,
-                    requestWidth = 1080,
-                    requestHeight = 1080,
-                    backgroundColor = Color.Black,
-                    placeholderTint = Color.White,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -712,7 +725,6 @@ private fun VideoPlaybackControlBar(
     sliderValue: Float,
     onTogglePlay: () -> Unit,
     onToggleMute: () -> Unit,
-    onToggleOrientation: () -> Unit,
     onSeekChange: (Float) -> Unit,
     onSeekFinish: () -> Unit,
     modifier: Modifier = Modifier,
@@ -778,13 +790,6 @@ private fun VideoPlaybackControlBar(
                 contentDescription = stringResource(
                     if (isMuted) R.string.video_unmute_button else R.string.video_mute_button,
                 ),
-                tint = Color.White,
-            )
-        }
-        IconButton(onClick = onToggleOrientation) {
-            Icon(
-                imageVector = Icons.Rounded.ScreenRotation,
-                contentDescription = stringResource(R.string.viewer_rotate_screen),
                 tint = Color.White,
             )
         }

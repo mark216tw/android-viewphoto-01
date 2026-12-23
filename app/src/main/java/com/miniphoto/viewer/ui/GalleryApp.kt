@@ -1107,9 +1107,10 @@ private fun PhotoViewer(
     val currentPage = pagerState.currentPage.coerceIn(0, photos.lastIndex)
     val currentPhoto = photos[currentPage]
     val isCurrentVideoPlaying = currentPhoto.isVideo && playingVideoId == currentPhoto.id
-    val showViewerBars = controlsVisible && !isCurrentVideoPlaying
-    LaunchedEffect(showViewerBars) {
-        setControlsVisible(showViewerBars)
+    val showTopViewerBar = controlsVisible
+    val showBottomViewerBar = controlsVisible && !isCurrentVideoPlaying
+    LaunchedEffect(showTopViewerBar) {
+        setControlsVisible(showTopViewerBar)
     }
     val context = LocalContext.current
 
@@ -1163,7 +1164,6 @@ private fun PhotoViewer(
                             playingVideoId = null
                         }
                     },
-                    onToggleOrientation = toggleOrientation,
                 )
             } else {
                 ZoomablePhoto(
@@ -1175,7 +1175,7 @@ private fun PhotoViewer(
             }
         }
         AnimatedVisibility(
-            visible = showViewerBars,
+            visible = showTopViewerBar,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -1209,7 +1209,7 @@ private fun PhotoViewer(
             )
         }
         AnimatedVisibility(
-            visible = showViewerBars,
+            visible = showBottomViewerBar,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
