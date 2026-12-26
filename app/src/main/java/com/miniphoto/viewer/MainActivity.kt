@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
                 DisplayMode.DARK -> true
             }
             var photoViewerVisible by remember { mutableStateOf(false) }
+            var photoViewerControlsVisible by remember { mutableStateOf(true) }
+            val photoViewerFullscreen = photoViewerVisible && !photoViewerControlsVisible
             val view = LocalView.current
             SideEffect {
                 val statusBarStyle = when {
@@ -100,14 +102,16 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = useLightIcons
                 }
             }
-            LaunchedEffect(photoViewerVisible) {
+            LaunchedEffect(photoViewerVisible, photoViewerFullscreen) {
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (photoViewerVisible) {
+                if (photoViewerFullscreen) {
                     controller.hide(WindowInsetsCompat.Type.systemBars())
                 } else {
                     controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                if (!photoViewerVisible) {
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
             }
@@ -182,7 +186,7 @@ class MainActivity : ComponentActivity() {
                     displayMode = displayMode,
                     setDisplayMode = viewModel::setDisplayMode,
                     setPhotoViewerVisible = { photoViewerVisible = it },
-                    setPhotoViewerControlsVisible = {},
+                    setPhotoViewerControlsVisible = { photoViewerControlsVisible = it },
                     toggleViewerOrientation = ::toggleViewerOrientation,
                     finishExternal = ::finishExternal,
                     externalEditSaved = ::finishExternalEdit,

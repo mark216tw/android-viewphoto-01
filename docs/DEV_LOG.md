@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-26 - v1.5.12（versionCode 29）
+
+### 目標
+從清單進入瀏覽照片或影片時先保持非全螢幕，點擊畫面才切換全螢幕，再點擊一次取消全螢幕。
+
+### 變更
+- `MainActivity.kt`：
+  - 新增 `photoViewerControlsVisible` 狀態並接上 `GalleryApp` 的 `setPhotoViewerControlsVisible`（原本為空實作 `{}`）。
+  - 系統列改依 `photoViewerFullscreen = photoViewerVisible && !photoViewerControlsVisible` 控制顯示／隱藏：進入檢視頁時維持顯示系統列與上下工具列，點擊切換隱藏時才進入全螢幕，再點擊時恢復顯示並取消全螢幕。
+  - 離開檢視頁時仍維持 `requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED`。
+- `app/build.gradle.kts`：版本更新為 `versionCode 29`、`versionName 1.5.12`。
+
+### 問題與解法
+- 原本 `MainActivity` 只要 `photoViewerVisible` 為 `true` 就直接呼叫 `controller.hide(WindowInsetsCompat.Type.systemBars())`，且 `setPhotoViewerControlsVisible` 為 no-op；改為連動檢視器 `controlsVisible` 狀態即可同步切換工具列與系統列。
+
+### 待辦／已知限制
+- 尚未在實機驗證照片與影片進出全螢幕時的系統列過場與點擊反應。
+
 ## 2026-12-24 - v1.5.11（versionCode 28）
 
 ### 目標
